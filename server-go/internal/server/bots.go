@@ -1062,6 +1062,9 @@ func (h *serverBotHost) StartBotTurn(ctx context.Context, opts bots.StartBotTurn
 	}
 	data.Set("source", opts.Source)
 	data.Set("botId", opts.BotID)
+	if effort := h.s.botReasoningEffort(ctx, opts.BotID); effort != "" {
+		data.Set("reasoningEffort", effort)
+	}
 	if opts.RoomThreadID != "" {
 		data.Set("roomThreadId", opts.RoomThreadID)
 	}
