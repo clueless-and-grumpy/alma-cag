@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/yetone/alma/desktop-native/internal/api"
+	"github.com/yetone/alma/desktop-native/internal/i18n"
 )
 
 // What a bot runs on is said as "harness · model": "Claude Code · Opus 5.6",
@@ -41,6 +42,30 @@ func botRanLabel(bot, harness, model string) string {
 		return harness
 	}
 	return harness + " · " + model
+}
+
+// botRanTip is that label's tip in a room: all of it, as a long one is cut
+// short, and the reasoning level the reply was written with. It says so when
+// the level is a default, or not the one the bot is set to.
+func botRanTip(s botIMSender) string {
+	if s.effort == "" {
+		return s.ran
+	}
+	label := func(e string) string {
+		if l := cmpEffortLabel[e]; l != "" {
+			return l
+		}
+		return e
+	}
+	effort := label(s.effort)
+	switch s.asked {
+	case s.effort:
+	case "":
+		effort = i18n.T("bots.room.effortDefault", "{{effort}} (default)", "effort", effort)
+	default:
+		effort = i18n.T("bots.room.effortAdjusted", "{{effort}} (set to {{asked}}, which this model doesn't have)", "effort", effort, "asked", label(s.asked))
+	}
+	return s.ran + " · " + effort
 }
 
 // botRunsOn is what a turn on key ("provider:model", or the bare id older

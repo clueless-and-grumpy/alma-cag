@@ -8020,6 +8020,8 @@
             "modelOwn": "{{model}} · このボットの設定",
             "modelRoom": "{{model}} · ルームのモデル",
             "modelDefault": "{{model}} · デフォルトモデル",
+            "effortDefault": "{{effort}}（デフォルト）",
+            "effortAdjusted": "{{effort}}（設定は {{asked}}、このモデルは非対応）",
             "resume": "再開",
             "pause": "一時停止",
             "pausedByUser": "ユーザーにより一時停止",

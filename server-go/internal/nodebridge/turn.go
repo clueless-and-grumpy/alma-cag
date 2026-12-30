@@ -491,6 +491,12 @@ type TurnPrepareResponse struct {
 	// Responses item ids as prepare does after the provider options (set by
 	// the runner when it worked them out, never on the wire).
 	StripStatelessInGo bool `json:"-"`
+	// ReasoningEffort is the level this request goes out with ("": the model
+	// has none to set, or Node built the options), EffortAsked the one the
+	// send named ("": none, so a default). Set by the runner, never on the
+	// wire.
+	ReasoningEffort string `json:"-"`
+	EffortAsked     string `json:"-"`
 	// HistoryInGo (go-bridge(turnhistory), request build R4): prepare left
 	// the history conversion to Go; this is turn-history.ts's bridge body
 	// (turns.TurnHistoryRequest), ModelMessages is [].

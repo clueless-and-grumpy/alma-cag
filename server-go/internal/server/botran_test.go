@@ -71,16 +71,16 @@ func TestRoomPostKeepsWhatItRanOn(t *testing.T) {
 		ba, _ := jsonx.AsObject(md.Val("botAuthor"))
 		return ba
 	}
-	ran := h.PostRoomMessage(ctx, "r", "hello", &bots.BotAuthorMeta{BotID: "b", Slug: "dev", Name: "Dev", Model: "cc:opus"}, nil, "bot-room")
+	ran := h.PostRoomMessage(ctx, "r", "hello", &bots.BotAuthorMeta{BotID: "b", Slug: "dev", Name: "Dev", Model: "cc:opus", Effort: "high", EffortAsked: "xhigh"}, nil, "bot-room")
 	bare := h.PostRoomMessage(ctx, "r", "typed without its provider", &bots.BotAuthorMeta{BotID: "b", Slug: "dev", Name: "Dev", Model: "qwen3:8b"}, nil, "bot-room")
 	posted := h.PostRoomMessage(ctx, "r", "by a command", &bots.BotAuthorMeta{BotID: "b", Slug: "dev", Name: "Dev"}, nil, "room-post")
 	if _, err := db.Exec(`DELETE FROM "providers"`); err != nil {
 		t.Fatal(err)
 	}
-	if a := author(ran); a.Val("harness") != "Claude Code" || a.Val("modelName") != "Opus 5.6" || a.Val("model") != "cc:opus" {
+	if a := author(ran); a.Val("harness") != "Claude Code" || a.Val("modelName") != "Opus 5.6" || a.Val("model") != "cc:opus" || a.Val("effort") != "high" || a.Val("effortAsked") != "xhigh" {
 		t.Errorf("a turn's post: %s", jsonx.Marshal(a))
 	}
-	if a := author(bare); a.Val("harness") != "Alma" || a.Val("model") != "oll:qwen3:8b" {
+	if a := author(bare); a.Val("harness") != "Alma" || a.Val("model") != "oll:qwen3:8b" || a.Has("effort") || a.Has("effortAsked") {
 		t.Errorf("a bare model: %s", jsonx.Marshal(a))
 	}
 	// Not known: nothing is claimed.

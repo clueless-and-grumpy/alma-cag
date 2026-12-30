@@ -7998,6 +7998,8 @@
             "modelOwn": "{{model}} · đặt cho bot này",
             "modelRoom": "{{model}} · mô hình của phòng",
             "modelDefault": "{{model}} · mô hình mặc định",
+            "effortDefault": "{{effort}} (mặc định)",
+            "effortAdjusted": "{{effort}} (đã đặt {{asked}}, mô hình này không hỗ trợ)",
             "resume": "Tiếp tục",
             "pause": "Tạm dừng",
             "pausedByUser": "Tạm dừng bởi người dùng",

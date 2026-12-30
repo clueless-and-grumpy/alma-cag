@@ -103,6 +103,8 @@ type botIMSender struct {
 	color  string
 	self   bool   // the user's own message, on the right
 	ran    string // what a bot's reply was written with, beside its name
+	effort string // its reasoning level, in that label's tip (botRanTip)
+	asked  string // the level the bot was set to, "" for the default
 }
 
 // botIMSenderOf reads a message's sender: the user, the botAuthor the server
@@ -163,7 +165,7 @@ func botIMSenderOfMeta(ba api.BotAuthorMeta) botIMSender {
 	if key == "" {
 		key = ba.Name
 	}
-	return botIMSender{key: "bot:" + key, slug: ba.Slug, name: ba.Name, avatar: ba.Avatar, color: color, ran: botRanLabel(ba.Name, ba.Harness, ba.ModelName)}
+	return botIMSender{key: "bot:" + key, slug: ba.Slug, name: ba.Name, avatar: ba.Avatar, color: color, ran: botRanLabel(ba.Name, ba.Harness, ba.ModelName), effort: ba.Effort, asked: ba.EffortAsked}
 }
 
 // botAuthorMetaOf is a BotProfile as metadata.botAuthor.
@@ -306,9 +308,9 @@ func (a *App) botIMRows(ts *threadState, msgs []api.Message) []botIMRow {
 		rows = append(rows, botIMRow{msg: m, s: a.botIMSenderOf(ts, m), t: botIMMsgTime(m), dm: dm, live: generating && i == tail})
 	}
 	sameGroup := func(a, b *botIMRow) bool {
-		// A bot moved to another model says its name again. In its own chat
-		// neither is drawn.
-		if a.s.key != b.s.key || !dm && a.s.ran != b.s.ran {
+		// A bot moved to another model or reasoning level says its name
+		// again. In its own chat neither is drawn.
+		if a.s.key != b.s.key || !dm && (a.s.ran != b.s.ran || a.s.effort != b.s.effort || a.s.asked != b.s.asked) {
 			return false
 		}
 		if a.t.IsZero() || b.t.IsZero() {
@@ -530,7 +532,7 @@ func (a *App) botIMRowView(c *ui.Context, p *theme.Palette, ts *threadState, r *
 							MaxLines(1).Ellipsis("…").MinWidth(0).Unselectable()
 						if r.s.ran != "" {
 							ui.Text(c, r.s.ran).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground.Alpha(.6)).
-								MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0).Unselectable()
+								MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0).Unselectable().Tooltip(botRanTip(r.s))
 						}
 					})
 				}

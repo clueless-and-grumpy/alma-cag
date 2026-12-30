@@ -120,7 +120,7 @@ func TestRoomDroppedDraftKeepsItsUnread(t *testing.T) {
 	r.seen = 1
 	r.held = roomHeldCeiling
 	g.orch.mu.Unlock()
-	if hold := g.orch.commitLane(g.ctx, g.host, r, g.room, alma, "1", "p:m"); hold != nil {
+	if hold := g.orch.commitLane(g.ctx, g.host, r, g.room, alma, "1", "p:m", nil); hold != nil {
 		t.Fatalf("past the ceiling it should drop, got a hold %+v", hold)
 	}
 	g.orch.mu.Lock()
@@ -137,7 +137,7 @@ func TestRoomDroppedDraftKeepsItsUnread(t *testing.T) {
 	g.orch.mu.Lock()
 	r.held = 0
 	g.orch.mu.Unlock()
-	if hold := g.orch.commitLane(g.ctx, g.host, r, g.room, alma, "1", "p:m"); hold == nil || len(hold.newer) != 1 {
+	if hold := g.orch.commitLane(g.ctx, g.host, r, g.room, alma, "1", "p:m", nil); hold == nil || len(hold.newer) != 1 {
 		t.Fatalf("want a fresh hold for Designer's 1, got %+v", hold)
 	}
 	g.orch.mu.Lock()
@@ -789,7 +789,8 @@ func TestRoomAbsentMembersStillFinishTheRelay(t *testing.T) {
 }
 
 // A room post names the model the turn ended on, which a backup model may
-// have changed, and the one it was asked with when the end does not say.
+// have changed, and the one it was asked with when the end does not say; and
+// the reasoning level the end names, nothing when it names none.
 func TestRoomPostNamesItsModel(t *testing.T) {
 	g := newGroupFixture(t)
 	g.host.turnFn = func(opts StartBotTurnOpts, _ <-chan struct{}) (string, string) {
@@ -804,10 +805,13 @@ func TestRoomPostNamesItsModel(t *testing.T) {
 	}
 	g.host.mu.Lock()
 	defer g.host.mu.Unlock()
-	if len(g.host.posted) != 1 || g.host.posted[0].model != "p:m" {
+	if len(g.host.posted) != 1 || g.host.posted[0].model != "p:m" || g.host.posted[0].effort != [2]string{"high", "xhigh"} {
 		t.Fatalf("posted %+v", g.host.posted)
 	}
 	if got := (laneOutcome{}).model("a:asked"); got != "a:asked" {
 		t.Fatalf("an end that says nothing: %q", got)
+	}
+	if e, asked := turnEffortOf(nil); e != "" || asked != "" {
+		t.Fatalf("an end that says no level: %q, %q", e, asked)
 	}
 }

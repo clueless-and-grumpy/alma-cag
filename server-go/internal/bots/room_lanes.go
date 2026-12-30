@@ -1177,7 +1177,7 @@ func (o *Orchestrator) runLane(ctx context.Context, r *roomRunner) {
 			stdlog.Printf("[Room] %s in %s: stopped", bot.Slug, r.room)
 			return
 		}
-		hold := o.commitLane(ctx, host, r, room, bot, out.text, out.model(turnModel))
+		hold := o.commitLane(ctx, host, r, room, bot, out.text, out.model(turnModel), out.data)
 		if hold == nil {
 			return
 		}
@@ -1700,6 +1700,19 @@ func turnModelOf(data *jsonx.Object) string {
 	return model
 }
 
+// turnEffortOf is the reasoning level a finished turn ran with and the one
+// it was asked for ("": the default), both "" when the end does not say.
+func turnEffortOf(data *jsonx.Object) (effort, asked string) {
+	if data == nil {
+		return "", ""
+	}
+	if effort, _ = data.Val("reasoningEffort").(string); effort == "" {
+		return "", ""
+	}
+	asked, _ = data.Val("reasoningEffortAsked").(string)
+	return effort, asked
+}
+
 // turnCost is a finished turn's price from its generation_completed data.
 func turnCost(ctx context.Context, host RoomHost, data *jsonx.Object) float64 {
 	modelStr := turnModelOf(data)
@@ -1830,8 +1843,9 @@ type roomHold struct {
 
 // commitLane passes a draft through the room's commit gate. It returns nil
 // when the run is over (posted, silent or dropped), else why it was HELD,
-// to think again. model is what the draft was written with.
-func (o *Orchestrator) commitLane(ctx context.Context, host RoomHost, r *roomRunner, room *BotRoomSummary, bot *BotProfile, text, model string) *roomHold {
+// to think again. model is what the draft was written with, end the
+// generation_completed data of its turn.
+func (o *Orchestrator) commitLane(ctx context.Context, host RoomHost, r *roomRunner, room *BotRoomSummary, bot *BotProfile, text, model string, end *jsonx.Object) *roomHold {
 	text = strings.TrimSpace(text)
 	if text == "" || personal.OpensQuiet(text) {
 		stdlog.Printf("[Room] %s in %s: (no output)", bot.Slug, room.ThreadID)
@@ -1943,6 +1957,7 @@ func (o *Orchestrator) commitLane(ctx context.Context, host RoomHost, r *roomRun
 	}
 	author := o.Registry.AuthorOf(bot)
 	author.Model = model
+	author.Effort, author.EffortAsked = turnEffortOf(end)
 	msgID := host.PostRoomMessage(context.WithoutCancel(ctx), room.ThreadID, text, &author, nil, "bot-room")
 	o.mu.Lock()
 	r.held = 0

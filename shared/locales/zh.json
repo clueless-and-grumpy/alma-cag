@@ -8046,6 +8046,8 @@
             "modelOwn": "{{model}} · 该机器人自己的模型",
             "modelRoom": "{{model}} · 房间的模型",
             "modelDefault": "{{model}} · 默认模型",
+            "effortDefault": "{{effort}}（默认）",
+            "effortAdjusted": "{{effort}}（设定为 {{asked}}，该模型不支持）",
             "resume": "继续",
             "pause": "暂停",
             "pausedByUser": "已被用户暂停",

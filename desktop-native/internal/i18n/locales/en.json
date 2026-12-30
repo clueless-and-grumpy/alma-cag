@@ -8070,6 +8070,8 @@
             "modelOwn": "{{model}} · set on this bot",
             "modelRoom": "{{model}} · the room's model",
             "modelDefault": "{{model}} · default model",
+            "effortDefault": "{{effort}} (default)",
+            "effortAdjusted": "{{effort}} (set to {{asked}}, which this model doesn't have)",
             "resume": "Resume",
             "pause": "Pause",
             "pausedByUser": "Paused by user",
