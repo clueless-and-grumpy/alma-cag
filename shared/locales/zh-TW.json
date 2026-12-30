@@ -8010,6 +8010,8 @@
             "modelOwn": "{{model}} · 該機器人自己的模型",
             "modelRoom": "{{model}} · 房間的模型",
             "modelDefault": "{{model}} · 預設模型",
+            "effortDefault": "{{effort}}（預設）",
+            "effortAdjusted": "{{effort}}（設定為 {{asked}}，該模型不支援）",
             "resume": "繼續",
             "pause": "暫停",
             "pausedByUser": "已被使用者暫停",

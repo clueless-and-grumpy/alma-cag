@@ -39,6 +39,20 @@ func ProviderOptionsInRunnerChildEnv(env []string, goTurns bool) []string {
 	return out
 }
 
+// noteEffort keeps the level the options were worked out with, for what the
+// turn says it ran on. An ACP agent that takes no level was sent none.
+func noteEffort(p *nodebridge.TurnPrepareResponse, req *TurnProviderOptionsRequest, out *jsjson.Object) {
+	p.ReasoningEffort, p.EffortAsked = "", ""
+	if !req.ModelSupportsReasoning || p.IsAcpProvider && (p.ACP == nil || p.ACP.ReasoningEffort == "") {
+		return
+	}
+	effort, _ := out.Get("effort")
+	p.ReasoningEffort, _ = effort.(string)
+	if asked := req.Reasoning.Requested; asked != nil {
+		p.EffortAsked = *asked
+	}
+}
+
 // applyProviderOptionsInGo is prepareTurnRequest's provider-options block for
 // a prepare that left it to Go: computeTurnProviderOptions on its inputs,
 // logged as buildTurnProviderOptions logs it. It also marks the prepared
@@ -73,6 +87,7 @@ func applyProviderOptionsInGo(p *nodebridge.TurnPrepareResponse) error {
 			}
 		}
 	}
+	noteEffort(p, &req, out)
 	p.ProviderOptions = raw
 	p.UsesNativeContextManagement = native == true
 	p.StripStatelessInGo = true

@@ -8092,6 +8092,8 @@
       "modelOwn": "{{model}} · bu bota ayarlı",
       "modelRoom": "{{model}} · odanın modeli",
       "modelDefault": "{{model}} · varsayılan model",
+      "effortDefault": "{{effort}} (varsayılan)",
+      "effortAdjusted": "{{effort}} ({{asked}} ayarlı, bu model desteklemiyor)",
       "resume": "Devam et",
       "pause": "Duraklat",
       "pausedByUser": "Kullanıcı tarafından duraklatıldı",

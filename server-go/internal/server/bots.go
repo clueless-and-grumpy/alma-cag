@@ -1062,6 +1062,9 @@ func (h *serverBotHost) StartBotTurn(ctx context.Context, opts bots.StartBotTurn
 	}
 	data.Set("source", opts.Source)
 	data.Set("botId", opts.BotID)
+	if effort := h.s.botReasoningEffort(ctx, opts.BotID); effort != "" {
+		data.Set("reasoningEffort", effort)
+	}
 	if opts.RoomThreadID != "" {
 		data.Set("roomThreadId", opts.RoomThreadID)
 	}
@@ -1111,6 +1114,12 @@ func (h *serverBotHost) PostRoomMessage(ctx context.Context, threadID, text stri
 		}
 		ba.Set("color", botAuthor.Color)
 		stampBotRan(ctx, db, ba, botAuthor.Model)
+		if botAuthor.Effort != "" {
+			ba.Set("effort", botAuthor.Effort)
+			if botAuthor.EffortAsked != "" {
+				ba.Set("effortAsked", botAuthor.EffortAsked)
+			}
+		}
 		md.Set("botAuthor", ba)
 	}
 	if len(personalMeta) > 0 {

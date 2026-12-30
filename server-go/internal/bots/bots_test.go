@@ -394,7 +394,8 @@ type postedMsg struct {
 	text     string
 	botID    string
 	source   string
-	model    string // what the author says it was written with
+	model    string    // what the author says it was written with
+	effort   [2]string // the level it ran with, the one asked for
 }
 
 func (f *fakeHost) CreateRoomThread(ctx context.Context, title, _, _ string) (string, error) {
@@ -527,7 +528,7 @@ func (f *fakeHost) endLane(lane string, stop chan struct{}, text, errText string
 	orch := f.orch
 	f.mu.Unlock()
 	typ := "generation_completed"
-	data := map[string]any{"threadId": lane, "assistantMessageId": id, "model": "p:m", "usage": map[string]any{"inputTokens": 100, "outputTokens": 50}}
+	data := map[string]any{"threadId": lane, "assistantMessageId": id, "model": "p:m", "reasoningEffort": "high", "reasoningEffortAsked": "xhigh", "usage": map[string]any{"inputTokens": 100, "outputTokens": 50}}
 	if errText != "" {
 		typ, data = "generation_error", map[string]any{"threadId": lane, "error": errText}
 	}
@@ -589,12 +590,12 @@ func (f *fakeHost) PostRoomMessage(_ context.Context, threadID, text string, aut
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.msgSeq++
-	bid, ran := "", ""
+	bid, ran, effort := "", "", [2]string{}
 	if author != nil {
-		bid, ran = author.BotID, author.Model
+		bid, ran, effort = author.BotID, author.Model, [2]string{author.Effort, author.EffortAsked}
 	}
 	id := "msg_" + strconv.Itoa(f.msgSeq)
-	f.posted = append(f.posted, postedMsg{threadID: threadID, text: text, botID: bid, source: source, model: ran})
+	f.posted = append(f.posted, postedMsg{threadID: threadID, text: text, botID: bid, source: source, model: ran, effort: effort})
 	if f.msgTexts == nil {
 		f.msgTexts = map[string]string{}
 	}

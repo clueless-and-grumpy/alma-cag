@@ -22,6 +22,10 @@ type BotAuthorMeta struct {
 	Model     string `json:"model,omitempty"`
 	ModelName string `json:"modelName,omitempty"`
 	Harness   string `json:"harness,omitempty"`
+	// The reasoning level it was written with, and the one the bot was set to
+	// ("": the default). No Effort: not known, or a model without levels.
+	Effort      string `json:"effort,omitempty"`
+	EffortAsked string `json:"effortAsked,omitempty"`
 }
 
 // BotGroupMembership binds a persistent bot to a Team channel or external group.

@@ -52,6 +52,10 @@ type BotAuthorMeta struct {
 	// Model is the "provider:model" a room post was written with. The host
 	// stamps it with its names (botRan), and it is on no other author.
 	Model string `json:"-"`
+	// Effort is the reasoning level it was written with, EffortAsked the one
+	// the bot is set to ("": the default). Both "" when not known.
+	Effort      string `json:"-"`
+	EffortAsked string `json:"-"`
 }
 
 // BotGroupMembership binds a bot to an Alma Team channel or external group chat.

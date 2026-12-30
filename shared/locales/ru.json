@@ -8199,6 +8199,8 @@
             "modelOwn": "{{model}} · задана для этого бота",
             "modelRoom": "{{model}} · модель комнаты",
             "modelDefault": "{{model}} · модель по умолчанию",
+            "effortDefault": "{{effort}} (по умолчанию)",
+            "effortAdjusted": "{{effort}} (задано {{asked}}, эта модель его не поддерживает)",
             "resume": "Продолжить",
             "pause": "Пауза",
             "pausedByUser": "Приостановлено пользователем",

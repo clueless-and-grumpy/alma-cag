@@ -8118,6 +8118,8 @@
             "modelOwn": "{{model}} · 이 봇에 설정됨",
             "modelRoom": "{{model}} · 룸의 모델",
             "modelDefault": "{{model}} · 기본 모델",
+            "effortDefault": "{{effort}} (기본값)",
+            "effortAdjusted": "{{effort}} (설정: {{asked}}, 이 모델은 지원하지 않음)",
             "resume": "재개",
             "pause": "일시 중지",
             "pausedByUser": "사용자가 일시 중지함",
