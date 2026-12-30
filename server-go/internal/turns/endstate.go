@@ -83,7 +83,7 @@ func (t *turn) writeEndState(resp *nodebridge.TurnFinishResponse) {
 	req := nodebridge.TurnEndStateRequest{ID: resp.EndState}
 	ok := true
 	if len(resp.Completed) > 0 {
-		if err := t.r.Threads.Broadcast(ctx, "generation_completed", resp.Completed, nil); err != nil {
+		if err := t.r.Threads.Broadcast(ctx, "generation_completed", t.withRoomEffort(resp.Completed), nil); err != nil {
 			log.Printf("[turns] go turn %s: generation_completed: %v (Node sends it)", t.p.TurnID, err)
 			ok = false
 		} else {

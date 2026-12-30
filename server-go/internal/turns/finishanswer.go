@@ -207,13 +207,6 @@ func (t *turn) buildFinishAnswer(o *nodebridge.TurnOutcome, captured bool, facts
 		}
 		c.Set("model", p.ModelID)
 		c.Set("providerId", p.ProviderID)
-		// A room stamps them on the bot's post (bots.turnEffortOf).
-		if src == "bot-room" && p.ReasoningEffort != "" {
-			c.Set("reasoningEffort", p.ReasoningEffort)
-			if p.EffortAsked != "" {
-				c.Set("reasoningEffortAsked", p.EffortAsked)
-			}
-		}
 		if u.present {
 			uo := jsonx.NewObject()
 			setNum(uo, "inputTokens", u.in)

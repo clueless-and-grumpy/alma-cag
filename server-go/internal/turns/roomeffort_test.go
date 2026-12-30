@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/yetone/alma/server-go/internal/jsonx"
 	"github.com/yetone/alma/server-go/internal/nodebridge"
 )
 
@@ -22,7 +23,7 @@ func TestRoomTurnEndNamesItsEffort(t *testing.T) {
 		{name: "as set", asked: str("high"), source: "bot-room", effort: "high", wants: "high"},
 		{name: "snapped", asked: str("max"), source: "bot-room", effort: "high", wants: "max"},
 		{name: "off", asked: str("off"), source: "bot-room", effort: "off", wants: "off"},
-		{name: "default", source: "bot-room", effort: "medium"},
+		{name: "default", source: "bot-room", effort: "medium", wants: ""},
 		{name: "no reasoning", asked: str("high"), source: "bot-room", plain: true},
 		{name: "agent without levels", asked: str("high"), source: "bot-room", acp: &nodebridge.TurnACP{}},
 		{name: "agent with levels", asked: str("high"), source: "bot-room", acp: &nodebridge.TurnACP{ReasoningEffort: "high"}, effort: "high", wants: "high"},
@@ -47,9 +48,33 @@ func TestRoomTurnEndNamesItsEffort(t *testing.T) {
 			if a.completed == nil {
 				t.Fatal(a.completedWhy)
 			}
-			if e, asked := a.completed.Val("reasoningEffort"), a.completed.Val("reasoningEffortAsked"); e != tc.effort || asked != tc.wants {
-				t.Fatalf("effort %v, asked %v; want %v, %v", e, asked, tc.effort, tc.wants)
-			}
+			wantEffort(t, tr.withRoomEffort(jsonx.Marshal(a.completed)), tc.effort, tc.wants)
+			// With a plugin on, Node prepares the turn and builds its end.
+			wantEffort(t, tr.withRoomEffort(json.RawMessage(`{"threadId":"th1","source":"`+tc.source+`","model":"m1"}`)), tc.effort, tc.wants)
 		})
+	}
+}
+
+// Node builds an ACP agent's options itself: its turn_run has the level the
+// agent gets, not the one asked for.
+func TestRoomTurnEndNamesAnAgentsEffort(t *testing.T) {
+	var p nodebridge.TurnPrepareResponse
+	if err := json.Unmarshal([]byte(`{"threadId":"th1","isAcpProvider":true,"providerOptions":{},"acp":{"config":{},"reasoningEffort":"high"}}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	tr := &turn{r: &Runner{}, p: &p}
+	wantEffort(t, tr.withRoomEffort(json.RawMessage(`{"threadId":"th1","source":"bot-room"}`)), "high", nil)
+	wantEffort(t, tr.withRoomEffort(json.RawMessage(`{"threadId":"th1"}`)), nil, nil)
+}
+
+func wantEffort(t *testing.T, completed json.RawMessage, effort, wants any) {
+	t.Helper()
+	v, err := jsonx.Parse(completed)
+	o, ok := jsonx.AsObject(v)
+	if err != nil || !ok {
+		t.Fatalf("payload %s: %v", completed, err)
+	}
+	if e, asked := o.Val("reasoningEffort"), o.Val("reasoningEffortAsked"); e != effort || asked != wants {
+		t.Fatalf("effort %v, asked %v; want %v, %v", e, asked, effort, wants)
 	}
 }

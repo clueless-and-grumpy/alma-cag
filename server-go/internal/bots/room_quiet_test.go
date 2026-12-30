@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yetone/alma/server-go/internal/jsonx"
 )
 
 // yetone's 8-member room, 0.4.3017: 「别逗你爻光姐笑了」 came out of order
@@ -811,7 +813,17 @@ func TestRoomPostNamesItsModel(t *testing.T) {
 	if got := (laneOutcome{}).model("a:asked"); got != "a:asked" {
 		t.Fatalf("an end that says nothing: %q", got)
 	}
-	if e, asked := turnEffortOf(nil); e != "" || asked != "" {
-		t.Fatalf("an end that says no level: %q, %q", e, asked)
+	high := "high"
+	bot := &BotProfile{ReasoningEffort: &high}
+	for in, want := range map[string][2]string{
+		`{}`: {},
+		`{"reasoningEffort":"medium","reasoningEffortAsked":""}`: {"medium", ""}, // set to high since
+		`{"reasoningEffort":"medium"}`:                           {"medium", "high"},
+	} {
+		v, _ := jsonx.Parse([]byte(in))
+		end, _ := jsonx.AsObject(v)
+		if e, asked := turnEffortOf(end, bot); [2]string{e, asked} != want {
+			t.Errorf("%s: %q, %q, want %q", in, e, asked, want)
+		}
 	}
 }

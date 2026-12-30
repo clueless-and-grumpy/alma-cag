@@ -1701,15 +1701,19 @@ func turnModelOf(data *jsonx.Object) string {
 }
 
 // turnEffortOf is the reasoning level a finished turn ran with and the one
-// it was asked for ("": the default), both "" when the end does not say.
-func turnEffortOf(data *jsonx.Object) (effort, asked string) {
+// it was asked for ("": the default), both "" when the end does not say. An
+// end that names only the first (an ACP agent's) was asked for bot's own.
+func turnEffortOf(data *jsonx.Object, bot *BotProfile) (effort, asked string) {
 	if data == nil {
 		return "", ""
 	}
 	if effort, _ = data.Val("reasoningEffort").(string); effort == "" {
 		return "", ""
 	}
-	asked, _ = data.Val("reasoningEffortAsked").(string)
+	asked, known := data.Val("reasoningEffortAsked").(string)
+	if !known && bot.ReasoningEffort != nil {
+		asked = *bot.ReasoningEffort
+	}
 	return effort, asked
 }
 
@@ -1957,7 +1961,7 @@ func (o *Orchestrator) commitLane(ctx context.Context, host RoomHost, r *roomRun
 	}
 	author := o.Registry.AuthorOf(bot)
 	author.Model = model
-	author.Effort, author.EffortAsked = turnEffortOf(end)
+	author.Effort, author.EffortAsked = turnEffortOf(end, bot)
 	msgID := host.PostRoomMessage(context.WithoutCancel(ctx), room.ThreadID, text, &author, nil, "bot-room")
 	o.mu.Lock()
 	r.held = 0
