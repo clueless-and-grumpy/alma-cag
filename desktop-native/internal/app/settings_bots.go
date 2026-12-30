@@ -25,11 +25,14 @@ type botsSettingsState struct {
 	// Selected bot for editing
 	selectedBotID  string
 	loadedBotID    string
+	effortLoad     uint64 // distinguishes reselecting the bot from editing back to the old effort
+	loadedEffort   string
 	editName       string
 	editAvatar     string
 	editColor      string
 	editDesc       string
 	editModel      string
+	editEffort     string
 	editBudget     string
 	editEnabled    bool
 	editProactive  bool
@@ -126,6 +129,7 @@ func (a *App) botsSettingsSyncSelected(st *botsSettingsState) {
 type botEdit struct {
 	name, avatar, color, desc, model, budget string
 	enabled, proactive                       bool
+	effort                                   string
 }
 
 func botEditOf(b *api.BotProfile) botEdit {
@@ -136,6 +140,7 @@ func botEditOf(b *api.BotProfile) botEdit {
 	if b.Model != nil {
 		e.model = *b.Model
 	}
+	e.effort = derefStr(b.ReasoningEffort)
 	if b.DailyBudgetUsd != nil {
 		e.budget = d6BudgetString(b.DailyBudgetUsd)
 	}
@@ -144,10 +149,12 @@ func botEditOf(b *api.BotProfile) botEdit {
 
 func (st *botsSettingsState) edit() botEdit {
 	return botEdit{name: st.editName, avatar: st.editAvatar, color: st.editColor, desc: st.editDesc,
-		model: st.editModel, budget: st.editBudget, enabled: st.editEnabled, proactive: st.editProactive}
+		model: st.editModel, effort: st.editEffort, budget: st.editBudget, enabled: st.editEnabled, proactive: st.editProactive}
 }
 
 func (st *botsSettingsState) fill(e botEdit) {
+	st.effortLoad++
+	st.editEffort, st.loadedEffort = e.effort, e.effort
 	st.editName, st.editAvatar, st.editColor, st.editDesc = e.name, e.avatar, e.color, e.desc
 	st.editModel, st.editBudget = e.model, e.budget
 	st.editEnabled, st.editProactive = e.enabled, e.proactive
@@ -564,6 +571,8 @@ func (a *App) botsSaveProfile(st *botsSettingsState, botID string) {
 		patch["dailyBudgetUsd"] = v
 	}
 	sent := st.edit()
+	load := st.effortLoad
+	st.patchEffort(patch)
 	st.busy, st.err, st.msg = true, "", ""
 	go func() {
 		b, err := a.client.UpdateBot(a.ctx, botID, patch)
@@ -583,8 +592,16 @@ func (a *App) botsSaveProfile(st *botsSettingsState, botID string) {
 				untouched = untouched || st.edit() == botEditOf(old) // left and picked again
 			}
 			a.botPut(b)
-			if st.selectedBotID == botID && st.loadedBotID == botID && untouched && b.ID == botID {
-				st.fill(botEditOf(b))
+			if st.selectedBotID == botID && st.loadedBotID == botID && b.ID == botID {
+				st.loadedEffort = derefStr(b.ReasoningEffort)
+				if st.editEffort == sent.effort || (st.effortLoad != load && untouched) {
+					st.editEffort = st.loadedEffort
+				} else {
+					untouched = false
+				}
+				if untouched {
+					st.fill(botEditOf(b))
+				}
 			}
 			a.botsChanged()
 		})
@@ -1120,6 +1137,7 @@ func (a *App) botsProfile(c *ui.Context, p *theme.Palette, st *botsSettingsState
 				st.editModel = v
 			}
 		})
+		a.botsEffortRow(c.Key("effort"), p, st, bot.ID)
 		budget := T("settings.bots.dailyBudget", "Daily budget")
 		sRow(c.Key("budget"), p, budget, "", func() {
 			sNumUnit(c, p, "USD", 1e8, func() ui.Element {
