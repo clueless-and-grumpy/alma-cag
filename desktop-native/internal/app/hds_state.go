@@ -29,8 +29,9 @@ type hdsPending struct {
 	pr       hdsPR // mergePR: the PR, and the pane whose folder is on it
 	pane     herdr.Pane
 	group    herdr.ThreadGroup
-	smartCat herdr.SmartCategory
-	host     string // the computer it is on; empty: the selected one
+	smartCat     herdr.SmartCategory
+	archivePanes []string // archiveAllDone: pane IDs to archive at once
+	host         string   // the computer it is on; empty: the selected one
 }
 
 // hdsCtxMenu is a row's or a chip's context menu.
@@ -115,18 +116,19 @@ type hdsState struct {
 	inMerge, mergeStay bool
 	mergeFor           *App
 	sideHold           int
-	ob                 hdsOnboardState
-	versions           hdsAgentVersions
+	ob             hdsOnboardState
+	archiveAllPres presence
+	versions       hdsAgentVersions
 	accounts           hdsAccounts
 	// migrateClosed: the hosts whose note about moving into Herdr Core
 	// the user closed (hds_migrate.go), read once from the prefs.
 	migrateClosed map[string]bool
 	// accW is the width of the rows' trailing column this frame — the
 	// widest time, spinner or dot among them, per section where the list
-	// has sections — so the marks before it (a PR badge, a loop's chip)
-	// stand in one column instead of following each row's "2m", "8h" or
-	// dot. A "Needs input" row is wider and runs past it. A muted bell is
-	// not one of them: it follows the title.
+	// has sections — so a title keeps its width while its row is hovered.
+	// Only a row whose end holds nothing else takes it: a mark before the
+	// column (a loop's next run, a draft's pencil) stood apart from a short
+	// time or a spinner by all the width left over.
 	accW     float32
 	reg      *herdr.Registry
 	notifier *herdr.Notifier
@@ -199,6 +201,8 @@ type hdsState struct {
 	// lastIn is the pane last open in each project (host, space), for
 	// hdsPickProject.
 	lastIn map[string]string
+	// lastWs is the workspace last open on each host, for hdsNewTabWs.
+	lastWs map[string]string
 	// wsDrag is a card being dragged to a new place (hds_wsstyle.go);
 	// wsDropped, when the last one was let go: its click is not a pick.
 	wsDrag    *hdsWsDrag
@@ -435,6 +439,9 @@ func (a *App) hdsAlert(al herdr.Alert) {
 				a.showToast(i18n.T("chat.herdrChat.closed", "herdr chat, closed"))
 				return
 			}
+			if al.HostID == herdr.LocalHostID && a.ibxOpenUnread("herdr:"+al.PaneID) { // ibx_open.go
+				return
+			}
 			a.navigate(path)
 			a.ntFollowAgent(path) // nt_follow.go
 		})
@@ -584,6 +591,9 @@ func (a *App) hdsMarkSeen(hostID, paneID string) {
 		return
 	}
 	a.hds.reg.Activity(hostID).MarkSeen(paneID)
+	if hostID == herdr.LocalHostID {
+		a.rcRoot().ibxSeen("herdr:" + paneID)
+	}
 }
 
 // hdsFreshFor is how long a new tab shows without the snapshot listing it
@@ -680,7 +690,7 @@ func (a *App) hdsShortcuts(c *ui.Context) {
 		a.hds.lastScreen = route
 	} else if agents {
 		a.hds.lastAgents = route
-	} else if a.routeAlive(route) {
+	} else if route != ibxRoute && a.routeAlive(route) {
 		a.hds.lastAlma = route
 	}
 	if a.hds.mergeStay && !a.hdsMergeHeld() {
@@ -715,7 +725,7 @@ func (a *App) hdsShortcuts(c *ui.Context) {
 			// return to it (routeAlive skips Alma's while it is off).
 			r.hdsReplace(r.hdsSidePath(true))
 		case !cmdShiftA:
-		case hdsOnScreen(route):
+		case hdsOnScreen(route), route == ibxRoute:
 			r.navigate(r.hdsSidePath(true))
 		case r.hdsHasOtherComputer():
 			r.navigate(r.hdsScreenPath())
