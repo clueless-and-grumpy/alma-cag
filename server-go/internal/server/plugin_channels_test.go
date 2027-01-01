@@ -112,9 +112,12 @@ func TestPluginChatConversationIsTheBots(t *testing.T) {
 	if b, _ := s.resolveTurnBot(ctx, id, "", ""); b == nil || b.ID != bot.ID {
 		t.Fatalf("the thread's bot: %+v", b)
 	}
-	soul, mem, who := s.threadBotPrompt(ctx, id)
-	if soul != bot.SoulPath || mem != s.Bots.Registry.MemoryDir(bot) || !strings.Contains(who, "You are Helper (@") {
-		t.Errorf("not the bot's persona: %q %q %.200q", soul, mem, who)
+	p := s.threadBotPrompt(ctx, id)
+	if p.SoulPath != bot.SoulPath || p.MemoryDir != s.Bots.Registry.MemoryDir(bot) || !strings.Contains(p.IdentityPrompt, "You are Helper (@") {
+		t.Errorf("not the bot's persona: %q %q %.200q", p.SoulPath, p.MemoryDir, p.IdentityPrompt)
+	}
+	if p.Bot != nil {
+		t.Errorf("botChat is not a DM: %+v", p.Bot)
 	}
 	if env := s.botBashEnv(ctx, id); env["ALMA_BOT_ID"] != bot.ID {
 		t.Errorf("commands run as %q", env["ALMA_BOT_ID"])

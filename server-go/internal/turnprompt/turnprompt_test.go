@@ -467,12 +467,13 @@ func TestBridgeFindsTheThreadsBot(t *testing.T) {
 			got = r
 			return &persona.Context{OwnerName: "Ann"}, nil
 		},
-		Bot: func(_ context.Context, threadID string) (string, string, string) {
+		Bot: func(_ context.Context, threadID string) BotOverrides {
 			asked = threadID
 			if threadID != "dm" {
-				return "", "", ""
+				return BotOverrides{}
 			}
-			return "/bots/mia/SOUL.md", "/bots/mia/memory", "You are Mia, one of the owner's bots."
+			return BotOverrides{SoulPath: "/bots/mia/SOUL.md", MemoryDir: "/bots/mia/memory",
+				IdentityPrompt: "You are Mia, one of the owner's bots.", Bot: &BotIdentity{BotID: "mia", Scope: "dm"}}
 		}}
 	serve := func(body string) string {
 		w := httptest.NewRecorder()
@@ -482,6 +483,21 @@ func TestBridgeFindsTheThreadsBot(t *testing.T) {
 	out := serve(`{"threadId":"dm","nowMs":1}`)
 	if asked != "dm" || got.SoulPath != "/bots/mia/SOUL.md" || got.MemoryDir != "/bots/mia/memory" || !strings.Contains(out, "You are Mia, one of the owner") {
 		t.Fatalf("bot thread: asked %q persona %+v\n%.300s", asked, got, out)
+	}
+	var answer struct {
+		Result map[string]json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &answer); err != nil || string(answer.Result["bot"]) != `{"botId":"mia","scope":"dm"}` || answer.Result["systemPrompt"] == nil {
+		t.Fatalf("DM identity: %s (%v)", answer.Result["bot"], err)
+	}
+	for _, body := range []string{
+		`{"threadId":"plain","bot":{"botId":"mia","scope":"dm"}}`,
+		`{"threadId":"dm","isolated":true}`, `{"threadId":"dm","nowMs":0.5}`,
+		`{"threadId":"dm","botIdentityPrompt":"You are Mia, one of the owner's bots."}`,
+	} {
+		if got := serve(body); strings.Contains(got, `"bot":`) {
+			t.Errorf("unexpected bot for %s: %.150s", body, got)
+		}
 	}
 	// Alma's own thread: nothing changes.
 	got = persona.Request{}

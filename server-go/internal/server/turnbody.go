@@ -223,14 +223,14 @@ func (s *Server) bodySections() map[string]bool {
 
 // turnPromptBodies compares group 1's bodies with a tagged turn_prompt's
 // and answers each that agrees from Go's (in is changed in place).
-func (s *Server) turnPromptBodies(threadID string, in *jsonx.Object) {
+func (s *Server) turnPromptBodies(threadID string, in *jsonx.Object) *turnprompt.BotOverrides {
 	if id, _ := in.Val("prepareId").(string); id == "" || !turnprep.Enabled() || !turnprep.BodyPromptInGo() {
-		return
+		return nil
 	}
 	e, ok := s.entered.take(threadID)
 	if !ok {
 		log.Printf("[GoPrepare] thread %s: body not built in Go (not a send Go entered)", threadID)
-		return
+		return nil
 	}
 	prepareID, _ := in.Val("prepareId").(string)
 	s.noteEntered(prepareID, e)
@@ -238,7 +238,7 @@ func (s *Server) turnPromptBodies(threadID string, in *jsonx.Object) {
 	db := s.DB()
 	if db == nil {
 		log.Printf("[GoPrepare] thread %s: body not built in Go (no database)", threadID)
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -252,6 +252,9 @@ func (s *Server) turnPromptBodies(threadID string, in *jsonx.Object) {
 			in.Set(k, b.bodies[k].Value)
 		}
 	}
+	// Node's prompt body normally lacks the overrides. Even when the bytes
+	// differ, use this send's persona, not a later turnBots entry.
+	return &b.persona
 }
 
 // promptBodyKeys are the turn_prompt sections Go builds, in the order they
@@ -275,7 +278,8 @@ func (s *Server) noteEntered(prepareID string, e turnprep.EnteredSend) {
 // turn_prompt section's body (promptBodyKeys), and the turn_tools frame's
 // inputs (kept under the prepareId for that frame).
 type promptBuild struct {
-	bodies map[string]turnprep.Body
+	bodies  map[string]turnprep.Body
+	persona turnprompt.BotOverrides
 }
 
 // buildPromptBodies builds an entered send's turn_prompt bodies. node is
@@ -298,9 +302,10 @@ func (s *Server) buildPromptBodies(ctx context.Context, db *sql.DB, threadID, pr
 		borrowedWhy = s.driveBorrowed(ctx, db, threadID, e, &bi)
 	}
 	bi.ACP = turnModelIsACP(ctx, db, e.Model)
+	var bp botPrompt
 	perspBotID, ownerName, tagUser := "", "", false
 	if !bi.Isolated {
-		bp := s.botPromptOverrides(ctx, threadID, e)
+		bp = s.botPromptOverrides(ctx, threadID, e)
 		perspBotID, ownerName, tagUser = bp.PerspectiveBotID, bp.OwnerName, bp.TagUser
 		bi.SoulPath = bp.SoulPath
 		bi.MemoryDir = bp.MemoryDir
@@ -364,7 +369,7 @@ func (s *Server) buildPromptBodies(ctx context.Context, db *sql.DB, threadID, pr
 		}
 		s.prepReqs.Update(prepareID, func(q *turnprep.Request) { q.ToolsFrame, q.ToolsFrameWhy = tf, why })
 	}
-	return promptBuild{bodies: bodies}
+	return promptBuild{bodies: bodies, persona: bp.BotOverrides}
 }
 
 // turnPlainChat reads turnprep.PlainChat's facts of the turn. One it cannot

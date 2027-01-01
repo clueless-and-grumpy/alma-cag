@@ -25,6 +25,7 @@ import { databaseService } from './database-sqlite';
 import { loadMoodContext, type MoodContext } from './mood-context';
 import { splitMood } from './mood-once';
 import { loadPersonaContext, type PersonaContext } from './persona-context';
+import type { ChatSystemTransformBot } from './plugins/hooks';
 import { getShellInfo, isPwsh } from './shellDetector';
 
 /** `now` as Node's Date reads it in the local zone. */
@@ -117,6 +118,8 @@ export interface BasePromptFacts {
 }
 
 export interface BasePrompt {
+    /** Metadata from Go, not part of the text sent to the model. */
+    readonly bot?: ChatSystemTransformBot;
     systemPrompt: string;
     dynamicContext: string;
     fileMemoryContext: string;
@@ -178,10 +181,28 @@ export function basePromptGoBody(req: BasePromptRequest): Record<string, unknown
     };
 }
 
+type GoBasePrompt = Omit<BasePrompt, 'bot'> & { bot?: unknown };
+
+/** Both bridge paths carry JSON. Keep the prompt even if its optional identity is unusable. */
+function fromGoBasePrompt(result: GoBasePrompt, req: BasePromptRequest, fallback?: string): BasePrompt {
+    const { bot, ...prompt } = result;
+    if (fallback !== undefined || req.isolated || !req.threadId || typeof prompt.systemPrompt !== 'string' || !prompt.systemPrompt) return prompt;
+    if (!Object.hasOwn(result, 'bot') || !bot || typeof bot !== 'object' || Array.isArray(bot)) return prompt;
+    const { botId, scope, roomThreadId } = bot as Record<string, unknown>;
+    const validId = (id: unknown): id is string => typeof id === 'string' && id !== '' && id.trim() === id;
+    if (!Object.hasOwn(bot, 'botId') || !Object.hasOwn(bot, 'scope') || !validId(botId)) return prompt;
+    const hasRoom = Object.hasOwn(bot, 'roomThreadId');
+    if (scope === 'dm' && !hasRoom) return { ...prompt, bot: { botId, scope } };
+    if (scope === 'room-lane' && hasRoom && validId(roomThreadId) && roomThreadId !== req.threadId) {
+        return { ...prompt, bot: { botId, scope, roomThreadId } };
+    }
+    return prompt;
+}
+
 /** framed: Go's answer in a turn_prompt frame (R7b3), in place of the route. */
-export async function buildBasePrompt(req: BasePromptRequest, framed?: GoFramedSection<BasePrompt>): Promise<BasePrompt> {
+export async function buildBasePrompt(req: BasePromptRequest, framed?: GoFramedSection<GoBasePrompt>): Promise<BasePrompt> {
     if (framed) {
-        if (framed.result) return framed.result;
+        if (framed.result) return fromGoBasePrompt(framed.result, req, framed.fallback);
         console.warn('[GoTurnPrompt] fallback:', framed.fallback);
         return assembleBasePrompt(await gatherBasePromptFacts(req));
     }
@@ -195,8 +216,8 @@ export async function buildBasePrompt(req: BasePromptRequest, framed?: GoFramedS
                 body: JSON.stringify(body),
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const out = (await res.json()) as { result?: BasePrompt; fallback?: string };
-            if (out.result) return out.result;
+            const out = (await res.json()) as GoFramedSection<GoBasePrompt>;
+            if (out.result) return fromGoBasePrompt(out.result, req, out.fallback);
             console.warn('[GoTurnPrompt] fallback:', out.fallback);
         } catch (err) {
             console.warn('[GoTurnPrompt] bridge failed:', err instanceof Error ? err.message : err);

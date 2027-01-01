@@ -30013,7 +30013,7 @@ ${memoryList}`;
         // everything that measures or keeps it (recovery, the token budget,
         // compaction) comes after.
         {
-            const transformed = await transformSystemPrompt({ threadId, model: modelId, providerId }, systemPrompt);
+            const transformed = await transformSystemPrompt({ threadId, model: modelId, providerId, bot: basePrompt.bot }, systemPrompt);
             if (transformed !== systemPrompt) {
                 console.log(`[Plugins] chat.system.transform changed the system prompt: ${systemPrompt.length} -> ${transformed.length} chars`);
                 systemPrompt = transformed;

@@ -9,14 +9,20 @@
  * a line both get theirs in. A handler that throws or answers something of
  * the wrong type changes nothing; the turn goes on with what it had.
  */
-import { pluginHooks, type ChatParamsTransformInput, type ChatParamsTransformOutput, type ChatSystemTransformOutput } from './hooks';
+import {
+    pluginHooks,
+    type ChatParamsTransformInput,
+    type ChatParamsTransformOutput,
+    type ChatSystemTransformInput,
+    type ChatSystemTransformOutput,
+} from './hooks';
 
 export type TurnParams = ChatParamsTransformInput['params'];
 
 const isPrompt = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
 
 /** The system prompt after every chat.system.transform handler. */
-export async function transformSystemPrompt(turn: { threadId: string; model: string; providerId?: string }, systemPrompt: string): Promise<string> {
+export async function transformSystemPrompt(turn: Omit<ChatSystemTransformInput, 'systemPrompt'>, systemPrompt: string): Promise<string> {
     if (pluginHooks.getHooks('chat.system.transform').length === 0) return systemPrompt;
     let current = systemPrompt;
     const output: ChatSystemTransformOutput = {
@@ -27,12 +33,18 @@ export async function transformSystemPrompt(turn: { threadId: string; model: str
             if (isPrompt(v)) current = v;
         },
     };
-    const input = {
-        ...turn,
+    // Handlers share this input. Protect the binding (including absence) as
+    // well as the bot itself, while the prompt getter stays live.
+    const { threadId, model, providerId, bot } = turn;
+    const input = Object.freeze({
+        threadId,
+        model,
+        providerId,
+        ...(bot ? { bot: Object.freeze({ ...bot }) } : {}),
         get systemPrompt() {
             return current;
         },
-    };
+    });
     await pluginHooks.trigger('chat.system.transform', input, output);
     return current;
 }

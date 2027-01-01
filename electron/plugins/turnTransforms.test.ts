@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { pluginHooks } from './hooks';
+import { currentHookThread, pluginHooks } from './hooks';
 import { setIsolatedThreadLookup } from './isolation';
 import { transformSystemPrompt, transformTurnParams, wantsTurnParams } from './turnTransforms';
 
 const turn = { threadId: 't1', model: 'm', providerId: 'p' };
+const dm = { botId: 'a', scope: 'dm' } as const;
+const lane = { botId: 'b', scope: 'room-lane', roomThreadId: 'parent' } as const;
 
 describe('the hooks that rewrite a turn (postmortem 485)', () => {
     const subs: { dispose(): void }[] = [];
@@ -23,6 +25,56 @@ describe('the hooks that rewrite a turn (postmortem 485)', () => {
         expect(await transformSystemPrompt(turn, 'base')).toBe('base+a+b');
     });
 
+    it.each([dm, lane, undefined])('protects the thread and bot across handlers: %j', async bot => {
+        const seen: unknown[] = [];
+        subs.push(
+            pluginHooks.register('tamper', 'chat.system.transform', (i, o) => {
+                if (i.bot) {
+                    Reflect.set(i.bot, 'botId', 'fake');
+                    Reflect.set(i.bot, 'scope', 'dm');
+                    Reflect.set(i.bot, 'roomThreadId', 'fake');
+                }
+                Reflect.set(i, 'threadId', 'fake');
+                Reflect.set(i, 'bot', dm);
+                Reflect.deleteProperty(i, 'bot');
+                Reflect.defineProperty(i, 'bot', { value: lane });
+                Reflect.setPrototypeOf(i, { bot: dm });
+                o.systemPrompt = `${i.systemPrompt}+a`;
+            })
+        );
+        subs.push(
+            pluginHooks.register('observe', 'chat.system.transform', (i, o) => {
+                seen.push(currentHookThread(), 'bot' in i, Object.getPrototypeOf(i), JSON.parse(JSON.stringify(i)));
+                o.systemPrompt = `${i.systemPrompt}+b`;
+            })
+        );
+        const result = await transformSystemPrompt({ ...turn, bot: bot && { ...bot } }, 'base');
+        expect(seen).toEqual([turn.threadId, !!bot, Object.prototype, { ...turn, ...(bot && { bot }), systemPrompt: 'base+a' }]);
+        expect(result).toBe('base+a+b');
+    });
+
+    it('keeps overlapping turns separate even with the same model and prompt', async () => {
+        const seen: unknown[] = [];
+        subs.push(
+            pluginHooks.register('async', 'chat.system.transform', async i => {
+                await Promise.resolve();
+                seen.push([currentHookThread(), i.threadId, i.bot]);
+            })
+        );
+        expect(
+            await Promise.all([
+                transformSystemPrompt({ ...turn, bot: dm }, 'same'),
+                transformSystemPrompt({ ...turn, threadId: 'lane', bot: lane }, 'same'),
+                transformSystemPrompt(turn, 'same'),
+            ])
+        ).toEqual(['same', 'same', 'same']);
+        expect(seen).toEqual([
+            ['t1', 't1', dm],
+            ['lane', 'lane', lane],
+            ['t1', 't1', undefined],
+        ]);
+    });
+
     it('keeps the prompt when a handler throws or answers no text', async () => {
         subs.push(
             pluginHooks.register('a', 'chat.system.transform', () => {
@@ -37,7 +89,7 @@ describe('the hooks that rewrite a turn (postmortem 485)', () => {
         setIsolatedThreadLookup(id => id === 't1');
         const handler = vi.fn();
         subs.push(pluginHooks.register('a', 'chat.system.transform', handler));
-        expect(await transformSystemPrompt(turn, 'base')).toBe('base');
+        expect(await transformSystemPrompt({ ...turn, bot: lane }, 'base')).toBe('base');
         expect(handler).not.toHaveBeenCalled();
     });
 

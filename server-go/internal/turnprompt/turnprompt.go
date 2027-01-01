@@ -147,11 +147,26 @@ func withoutEvolution(soul string) string {
 	return soul
 }
 
+// BotIdentity is response metadata, never part of the model's prompt.
+type BotIdentity struct {
+	BotID        string `json:"botId"`
+	Scope        string `json:"scope"`
+	RoomThreadID string `json:"roomThreadId,omitempty"`
+}
+
+// BotOverrides keeps the resolved persona and its verified binding together.
+// It travels in process only, not on the request wire.
+type BotOverrides struct {
+	SoulPath, MemoryDir, IdentityPrompt string
+	Bot                                 *BotIdentity
+}
+
 // Prompt is turn-prompt.ts BasePrompt.
 type Prompt struct {
-	SystemPrompt      string `json:"systemPrompt"`
-	DynamicContext    string `json:"dynamicContext"`
-	FileMemoryContext string `json:"fileMemoryContext"`
+	Bot               *BotIdentity `json:"bot,omitempty"`
+	SystemPrompt      string       `json:"systemPrompt"`
+	DynamicContext    string       `json:"dynamicContext"`
+	FileMemoryContext string       `json:"fileMemoryContext"`
 	// Once are blocks the dynamic context carries only when the history does
 	// not (turnprep.Head.Once).
 	Once []string `json:"once,omitempty"`
@@ -519,11 +534,10 @@ type Bridge struct {
 	Home func() string // for mood; os.Getenv("HOME") when nil
 	// Persona reads the persona files (persona.Load when nil).
 	Persona func(persona.Request) (*persona.Context, error)
-	// Bot is the thread's own bot (not the default Alma agent): its SOUL.md,
-	// its memory folder and its identity prompt; all "" for Alma. A send Go
-	// entered names them in the request; one left in Node (a plugin with
-	// hooks is on) did not, and a bot's DM answered as Alma (Discord: 命定之诗).
-	Bot func(ctx context.Context, threadID string) (soulPath, memoryDir, identity string)
+	// Prepared is Go's snapshot for this frame, including an empty result.
+	// A send left in Node (e.g. plugin hooks) resolves once through Bot.
+	Prepared *BotOverrides
+	Bot      func(ctx context.Context, threadID string) BotOverrides
 }
 
 func ymd(t time.Time) string {
@@ -670,8 +684,22 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if b.Bot != nil && req.ThreadID != "" && !req.Isolated && req.SoulPath == "" && req.MemoryDir == "" && req.BotIdentityPrompt == "" {
-		req.SoulPath, req.MemoryDir, req.BotIdentityPrompt = b.Bot(r.Context(), req.ThreadID)
+	var bot *BotIdentity
+	if req.ThreadID != "" && !req.Isolated {
+		p := b.Prepared
+		if req.SoulPath == "" && req.MemoryDir == "" && req.BotIdentityPrompt == "" {
+			if p == nil && b.Bot != nil {
+				resolved := b.Bot(r.Context(), req.ThreadID)
+				p = &resolved
+			}
+			if p != nil {
+				req.SoulPath, req.MemoryDir, req.BotIdentityPrompt = p.SoulPath, p.MemoryDir, p.IdentityPrompt
+			}
+		}
+		// Never attribute caller-supplied overrides to a different persona.
+		if p != nil && req.SoulPath == p.SoulPath && req.MemoryDir == p.MemoryDir && req.BotIdentityPrompt == p.IdentityPrompt {
+			bot = p.Bot
+		}
 	}
 	f, err := b.Gather(req)
 	if err != nil {
@@ -680,5 +708,7 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(map[string]any{"result": Assemble(f)})
+	result := Assemble(f)
+	result.Bot = bot
+	_ = enc.Encode(map[string]any{"result": result})
 }

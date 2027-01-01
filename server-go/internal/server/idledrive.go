@@ -451,7 +451,7 @@ func (s *Server) idleRequest(ctx context.Context, db *sql.DB, threadID string, e
 			pf.Set(k, b.Value)
 		}
 	}
-	ans := s.turnPromptAnswer(ctx, threadID, pf)
+	ans := s.turnPromptAnswer(ctx, threadID, pf, &pb.persona)
 	for _, k := range threads.TurnPromptSections {
 		if pf.Has(k) {
 			if o, _ := jsonx.AsObject(ans.Val(k)); o == nil || !o.Has("result") {

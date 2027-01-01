@@ -145,8 +145,14 @@ export interface ChatSubagentDidCompleteInput {
     };
 }
 
+/** The bot that built this turn's base prompt. A lane's threadId is not its parent room. */
+export type ChatSystemTransformBot =
+    | { readonly botId: string; readonly scope: 'dm'; readonly roomThreadId?: never }
+    | { readonly botId: string; readonly scope: 'room-lane'; readonly roomThreadId: string };
+
 export interface ChatSystemTransformInput {
-    threadId: string;
+    readonly threadId: string;
+    readonly bot?: ChatSystemTransformBot;
     /** The prompt as the handlers before this one left it. */
     systemPrompt: string;
     model: string;

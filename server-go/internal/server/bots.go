@@ -31,6 +31,7 @@ import (
 	"github.com/yetone/alma/server-go/internal/toolgen"
 	"github.com/yetone/alma/server-go/internal/trash"
 	"github.com/yetone/alma/server-go/internal/turnprep"
+	"github.com/yetone/alma/server-go/internal/turnprompt"
 	"github.com/yetone/alma/server-go/internal/xmas"
 )
 
@@ -525,16 +526,38 @@ func (s *Server) listBotGroupTargets(ctx context.Context) []bots.GroupTargetView
 
 // resolveTurnBot determines which bot profile owns the active turn on threadID.
 func (s *Server) resolveTurnBot(ctx context.Context, threadID, explicitBotID, explicitRoomID string) (*bots.BotProfile, string) {
+	return s.resolveBot(ctx, threadID, explicitBotID, explicitRoomID, &botBinding{})
+}
+
+// botBinding records the evidence used by a single resolution. A prompt also
+// checks the persisted marks when an explicit or live bot won precedence.
+type botBinding struct {
+	meta              *jsonx.Object
+	laneBot, laneRoom string
+	lookupFailed      bool
+}
+
+func (s *Server) resolveBot(ctx context.Context, threadID, explicitBotID, explicitRoomID string, binding *botBinding) (*bots.BotProfile, string) {
 	if s.Bots == nil {
 		return nil, explicitRoomID
 	}
+	lookup := func(id string) *bots.BotProfile {
+		b, err := s.Bots.Registry.GetBot(ctx, id)
+		// A slug or a fallback may still select a persona, but is not proof
+		// of the requested bot's identity.
+		if err != nil || b == nil || b.ID != id {
+			binding.lookupFailed = true
+		}
+		return b
+	}
 	roomID := explicitRoomID
 	// A room member's hidden lane: the bot is thinking about that room.
-	if bid, rid := s.Bots.LaneOf(threadID); bid != "" {
+	binding.laneBot, binding.laneRoom = s.Bots.LaneOf(threadID)
+	if bid, rid := binding.laneBot, binding.laneRoom; bid != "" {
 		if roomID == "" {
 			roomID = rid
 		}
-		if b, _ := s.Bots.Registry.GetBot(ctx, bid); b != nil {
+		if b := lookup(bid); b != nil {
 			return b, roomID
 		}
 	}
@@ -542,68 +565,55 @@ func (s *Server) resolveTurnBot(ctx context.Context, threadID, explicitBotID, ex
 		roomID = threadID
 	}
 	if explicitBotID != "" {
-		if b, _ := s.Bots.Registry.GetBot(ctx, explicitBotID); b != nil {
+		if b := lookup(explicitBotID); b != nil {
 			return b, roomID
 		}
 	}
 	if sp := s.Bots.SpeakingBotID(threadID); sp != "" {
-		if b, _ := s.Bots.Registry.GetBot(ctx, sp); b != nil {
+		if b := lookup(sp); b != nil {
 			return b, roomID
 		}
 	}
 	if cur, ok := s.turnBots.get(threadID); ok && cur.BotID != "" {
-		if b, _ := s.Bots.Registry.GetBot(ctx, cur.BotID); b != nil {
+		if b := lookup(cur.BotID); b != nil {
 			if roomID == "" {
 				roomID = cur.RoomThreadID
 			}
 			return b, roomID
 		}
 	}
-	if db := s.DB(); db != nil {
-		var mdRaw sql.NullString
-		if db.QueryRowContext(ctx, `SELECT "metadata" FROM "chat_threads" WHERE "id" = ?`, threadID).Scan(&mdRaw) == nil && mdRaw.Valid && mdRaw.String != "" {
-			if v, err := jsonx.Parse([]byte(mdRaw.String)); err == nil {
-				if md, ok := jsonx.AsObject(v); ok && md != nil {
-					if ln, ok := jsonx.AsObject(md.Val("botLane")); ok && ln != nil {
-						if rid, _ := ln.Val("roomThreadId").(string); rid != "" && roomID == "" {
-							roomID = rid
-						}
-						if bid, _ := ln.Val("botId").(string); bid != "" {
-							if b, _ := s.Bots.Registry.GetBot(ctx, bid); b != nil {
-								return b, roomID
-							}
-						}
-					}
-					if pr, ok := jsonx.AsObject(md.Val("personalRun")); ok && pr != nil {
-						if bid, _ := pr.Val("botId").(string); bid != "" {
-							if rid, _ := pr.Val("roomThreadId").(string); rid != "" && roomID == "" {
-								roomID = rid
-							}
-							if b, _ := s.Bots.Registry.GetBot(ctx, bid); b != nil {
-								return b, roomID
-							}
-						}
-					}
-					// botDm: the bot's DM; botRoutine: a run of one of the
-					// bot's routines (cron), which speaks as that bot; botChat:
-					// a chat branched from either.
-					for _, key := range []string{"botDm", "botRoutine", "botChat"} {
-						if dm, ok := jsonx.AsObject(md.Val(key)); ok && dm != nil {
-							if bid, _ := dm.Val("botId").(string); bid != "" {
-								if b, _ := s.Bots.Registry.GetBot(ctx, bid); b != nil {
-									return b, roomID
-								}
-							}
-						}
-					}
-				}
+	binding.meta = s.botThreadMeta(ctx, threadID)
+	for _, key := range []string{"botLane", "personalRun", "botDm", "botRoutine", "botChat"} {
+		mark, _ := jsonx.AsObject(binding.meta.Val(key))
+		bid, _ := mark.Val("botId").(string)
+		if roomID == "" && (key == "botLane" || key == "personalRun" && bid != "") {
+			roomID, _ = mark.Val("roomThreadId").(string)
+		}
+		if bid != "" {
+			if b := lookup(bid); b != nil {
+				return b, roomID
 			}
 		}
 	}
 	if dmBot, _ := s.Bots.Registry.GetBotByDMThread(ctx, threadID); dmBot != nil {
+		binding.lookupFailed = true // legacy DM fallback, not an explicit mark
 		return dmBot, roomID
 	}
 	return nil, roomID
+}
+
+func (s *Server) botThreadMeta(ctx context.Context, threadID string) *jsonx.Object {
+	db := s.DB()
+	var raw string
+	if db == nil || db.QueryRowContext(ctx, `SELECT metadata FROM chat_threads WHERE id = ?`, threadID).Scan(&raw) != nil {
+		return nil
+	}
+	v, err := jsonx.Parse([]byte(raw))
+	if err != nil {
+		return nil
+	}
+	md, _ := jsonx.AsObject(v)
+	return md
 }
 
 // botAuthorByID returns the botAuthor JSON object for an explicit botID
@@ -681,9 +691,7 @@ func (s *Server) botAuthorMapForGenerating(ctx context.Context, threadID string)
 
 // botPrompt is what a bot's turn changes in the prompt section.
 type botPrompt struct {
-	SoulPath         string
-	MemoryDir        string // the bot's own file memory ("" = the default agent's)
-	IdentityPrompt   string
+	turnprompt.BotOverrides
 	PerspectiveBotID string
 	OwnerName        string
 	TagUser          bool
@@ -697,18 +705,15 @@ func (s *Server) botPromptOverrides(ctx context.Context, threadID string, e turn
 	if s.Bots == nil {
 		return out
 	}
-	bot, roomID := s.resolveTurnBot(ctx, threadID, e.BotID, e.RoomThreadID)
+	var binding botBinding
+	bot, roomID := s.resolveBot(ctx, threadID, e.BotID, e.RoomThreadID, &binding)
+	out.BotOverrides = s.promptPersona(ctx, threadID, bot, roomID, e, binding)
 	if bot != nil {
 		model := e.Model
 		if e.Retry != nil && e.Retry.Model != "" {
 			model = e.Retry.Model // a backup model's attempt
 		}
 		s.turnBots.set(threadID, bot.ID, roomID, model)
-	}
-	if bot != nil && !bot.IsDefault {
-		out.SoulPath = bot.SoulPath
-		out.MemoryDir = s.Bots.Registry.MemoryDir(bot)
-		out.IdentityPrompt = botIdentityPrompt(bot, out.MemoryDir)
 	}
 	src := e.Source()
 	if roomID != "" || src == "bot-room" || src == "team-bot" {
@@ -723,19 +728,67 @@ func (s *Server) botPromptOverrides(ctx context.Context, threadID string, e turn
 	return out
 }
 
-// threadBotPrompt is the thread's own bot's SOUL.md, memory folder and
-// identity prompt for a prompt Node builds (turnprompt.Bridge.Bot); all ""
-// for the default Alma agent.
-func (s *Server) threadBotPrompt(ctx context.Context, threadID string) (string, string, string) {
-	if s.Bots == nil {
-		return "", "", ""
+// threadBotPrompt resolves a Node-prepared turn without updating turnBots.
+func (s *Server) threadBotPrompt(ctx context.Context, threadID string) turnprompt.BotOverrides {
+	var binding botBinding
+	bot, roomID := s.resolveBot(ctx, threadID, "", "", &binding)
+	return s.promptPersona(ctx, threadID, bot, roomID, turnprep.EnteredSend{}, binding)
+}
+
+func (s *Server) promptPersona(ctx context.Context, threadID string, bot *bots.BotProfile, roomID string, e turnprep.EnteredSend, binding botBinding) turnprompt.BotOverrides {
+	var out turnprompt.BotOverrides
+	if bot == nil {
+		return out
 	}
-	bot, _ := s.resolveTurnBot(ctx, threadID, "", "")
-	if bot == nil || bot.IsDefault {
-		return "", "", ""
+	if !bot.IsDefault {
+		out.SoulPath = bot.SoulPath
+		out.MemoryDir = s.Bots.Registry.MemoryDir(bot)
+		out.IdentityPrompt = botIdentityPrompt(bot, out.MemoryDir)
 	}
-	mem := s.Bots.Registry.MemoryDir(bot)
-	return bot.SoulPath, mem, botIdentityPrompt(bot, mem)
+	if binding.lookupFailed || bot.ID == "" || strings.TrimSpace(bot.ID) != bot.ID || threadID == "" || strings.TrimSpace(threadID) != threadID ||
+		e.BotID != "" && e.BotID != bot.ID || e.RoomThreadID != "" && e.RoomThreadID != roomID {
+		return out
+	}
+	md := binding.meta
+	if md == nil {
+		md = s.botThreadMeta(ctx, threadID)
+	}
+	if md == nil || md.Has("botDm") == md.Has("botLane") || jsonx.Truthy(md.Val("isolated")) ||
+		md.Has("botChat") || md.Has("botRoutine") || md.Has("personalRun") || md.Has("botRoom") || jsonx.Truthy(md.Val("isCron")) {
+		return out
+	}
+	// teamChannel also hides real lanes, but a team thread is never a DM.
+	if dm, ok := jsonx.AsObject(md.Val("botDm")); ok {
+		if dm.Val("botId") == bot.ID && !dm.Has("roomThreadId") && roomID == "" && binding.laneBot == "" && !jsonx.Truthy(md.Val("teamChannel")) {
+			out.Bot = &turnprompt.BotIdentity{BotID: bot.ID, Scope: "dm"}
+		}
+	} else if lane, ok := jsonx.AsObject(md.Val("botLane")); ok {
+		parent, _ := lane.Val("roomThreadId").(string)
+		if lane.Val("botId") != bot.ID || parent == "" || strings.TrimSpace(parent) != parent || parent == threadID || parent != roomID ||
+			binding.laneBot != "" && (binding.laneBot != bot.ID || binding.laneRoom != parent) {
+			return out
+		}
+		// Stale lanes can outlive a room or a removed member.
+		var one int
+		if db := s.DB(); db != nil && db.QueryRowContext(ctx, `SELECT 1 FROM bot_rooms r JOIN bot_room_members m ON m.room_thread_id = r.thread_id
+			WHERE r.thread_id = ? AND m.bot_id = ?`, parent, bot.ID).Scan(&one) == nil {
+			out.Bot = &turnprompt.BotIdentity{BotID: bot.ID, Scope: "room-lane", RoomThreadID: parent}
+		}
+	}
+	if out.Bot != nil && !botPromptSource(out.Bot.Scope, e.Source()) {
+		out.Bot = nil
+	}
+	return out
+}
+
+func botPromptSource(scope, source string) bool {
+	switch source {
+	case "team-bot", "team", "cron", "routine", "dispatch", "personal-run":
+		return false
+	case "bot-room":
+		return scope == "room-lane"
+	}
+	return true
 }
 
 // botIdentityPrompt tells a bot who it is and where its own memory and

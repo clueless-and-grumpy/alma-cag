@@ -38,12 +38,12 @@ import (
 
 // turnPromptHandler is the route behind one turn_prompt section, or nil
 // when Go does not serve it.
-func (s *Server) turnPromptHandler(section string) http.HandlerFunc {
+func (s *Server) turnPromptHandler(section string, prepared *turnprompt.BotOverrides) http.HandlerFunc {
 	switch section {
 	case "prompt":
 		return func(w http.ResponseWriter, r *http.Request) {
 			s.openDB()
-			(&turnprompt.Bridge{DB: s.DB, Bot: s.threadBotPrompt}).ServeHTTP(w, r)
+			(&turnprompt.Bridge{DB: s.DB, Bot: s.threadBotPrompt, Prepared: prepared}).ServeHTTP(w, r)
 		}
 	case "skills":
 		if s.Skills == nil {
@@ -87,7 +87,10 @@ func turnPromptFallback(reason string) *jsonx.Object {
 // turnPromptSection runs one section's route on its body and returns the
 // route's answer ({"result":…} or {"fallback":…}).
 func (s *Server) turnPromptSection(ctx context.Context, section string, body any) *jsonx.Object {
-	h := s.turnPromptHandler(section)
+	return runPromptSection(ctx, s.turnPromptHandler(section, nil), body)
+}
+
+func runPromptSection(ctx context.Context, h http.HandlerFunc, body any) *jsonx.Object {
 	if h == nil {
 		return turnPromptFallback("off")
 	}
@@ -108,21 +111,36 @@ func (s *Server) turnPromptSection(ctx context.Context, section string, body any
 
 // turnPrompt answers one turn_prompt frame's sections.
 func (s *Server) turnPrompt(ctx context.Context, threadID string, in *jsonx.Object) *jsonx.Object {
-	s.turnPromptBodies(threadID, in) // G7 part 6c(b)
-	return s.turnPromptAnswer(ctx, threadID, in)
+	prepared := s.turnPromptBodies(threadID, in) // G7 part 6c(b)
+	return s.turnPromptAnswer(ctx, threadID, in, prepared)
 }
 
 // turnPromptAnswer answers a turn_prompt frame's bodies (Node's, or the
 // idle driver's) and composes the head from them.
-func (s *Server) turnPromptAnswer(ctx context.Context, threadID string, in *jsonx.Object) *jsonx.Object {
+func (s *Server) turnPromptAnswer(ctx context.Context, threadID string, in *jsonx.Object, prepared *turnprompt.BotOverrides) *jsonx.Object {
 	out := jsonx.NewObject()
+	prompt, _ := jsonx.AsObject(in.Val("prompt"))
+	sameThread := threadID != "" && prompt.Val("threadId") == threadID
+	if !sameThread {
+		prepared = nil
+	}
 	var done []string
 	for _, k := range threads.TurnPromptSections {
 		body := in.Val(k)
 		if body == nil {
 			continue
 		}
-		sec := s.turnPromptSection(ctx, k, body)
+		sec := runPromptSection(ctx, s.turnPromptHandler(k, prepared), body)
+		if k == "prompt" {
+			result, _ := jsonx.AsObject(sec.Val("result"))
+			bot, _ := jsonx.AsObject(result.Val("bot"))
+			history, _ := jsonx.AsObject(in.Val("history"))
+			source, _ := history.Val("source").(string)
+			scope, _ := bot.Val("scope").(string)
+			if !sameThread || !botPromptSource(scope, source) {
+				result.Delete("bot")
+			}
+		}
 		out.Set(k, sec)
 		if sec.Has("result") {
 			done = append(done, k)
