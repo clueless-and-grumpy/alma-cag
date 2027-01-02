@@ -2816,6 +2816,9 @@
             "badExpr": "A cron expression has five fields: minute hour day month weekday",
             "dailyAt": "Every day at {{time}}",
             "weekdaysAt": "Weekdays at {{time}}",
+            "weekendsAt": "Weekends at {{time}}",
+            "daysAt": "{{days}} at {{time}}",
+            "monthlyAt": "Monthly on day {{day}} at {{time}}",
             "model": "Model",
             "auto": "Automatic",
             "modelAuto": "Automatic uses the chat's model, else the default model",
@@ -7293,7 +7296,13 @@
             "showAll": "Show all {{count}} lines",
             "showLess": "Show less",
             "cancel": "Cancel (Esc)",
-            "submit": "Submit"
+            "submit": "Submit",
+            "questionOf": "Question {{n}}/{{total}}",
+            "oneWaiting": "1 question waiting",
+            "manyWaiting": "{{count}} questions waiting",
+            "answerOne": "Answer question (⇧←)",
+            "answerMany": "Answer questions (⇧←)",
+            "next": "Next: {{question}}"
         },
         "screen": {
             "loading": "Reading the screen…",

@@ -2802,6 +2802,9 @@
       "badExpr": "Bir cron ifadesi beş alandan oluşur: dakika saat gün ay haftanın günü",
       "dailyAt": "Her gün {{time}}'de",
       "weekdaysAt": "Hafta içi {{time}}'de",
+      "weekendsAt": "Hafta sonu {{time}}'de",
+      "daysAt": "{{days}} {{time}}'de",
+      "monthlyAt": "Her ayın {{day}}. günü {{time}}'de",
       "model": "Model",
       "auto": "Otomatik",
       "modelAuto": "Otomatik sohbetin modelini veya yoksa varsayılan modeli kullanır",
@@ -7248,7 +7251,13 @@
       "showAll": "Tüm {{count}} satırı göster",
       "showLess": "Daha az göster",
       "cancel": "İptal (Esc)",
-      "submit": "Gönder"
+      "submit": "Gönder",
+      "questionOf": "Soru {{n}}/{{total}}",
+      "oneWaiting": "1 soru yanıt bekliyor",
+      "manyWaiting": "{{count}} soru yanıt bekliyor",
+      "answerOne": "Soruyu yanıtla (⇧←)",
+      "answerMany": "Soruları yanıtla (⇧←)",
+      "next": "Sonraki: {{question}}"
     },
     "screen": {
       "loading": "Ekran okunuyor…",

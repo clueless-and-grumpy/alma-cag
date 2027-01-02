@@ -2801,6 +2801,9 @@
             "badExpr": "Biểu thức cron có năm trường: phút giờ ngày tháng thứ",
             "dailyAt": "Mỗi ngày lúc {{time}}",
             "weekdaysAt": "Các ngày trong tuần lúc {{time}}",
+            "weekendsAt": "Cuối tuần lúc {{time}}",
+            "daysAt": "{{days}} lúc {{time}}",
+            "monthlyAt": "Ngày {{day}} hằng tháng lúc {{time}}",
             "model": "Mô hình",
             "auto": "Tự động",
             "modelAuto": "Tự động dùng mô hình của cuộc trò chuyện, nếu không có thì dùng mô hình mặc định",
@@ -7216,7 +7219,13 @@
             "showAll": "Hiện tất cả {{count}} dòng",
             "showLess": "Thu gọn",
             "cancel": "Huỷ (Esc)",
-            "submit": "Gửi"
+            "submit": "Gửi",
+            "questionOf": "Câu hỏi {{n}}/{{total}}",
+            "oneWaiting": "1 câu hỏi đang chờ",
+            "manyWaiting": "{{count}} câu hỏi đang chờ",
+            "answerOne": "Trả lời câu hỏi (⇧←)",
+            "answerMany": "Trả lời các câu hỏi (⇧←)",
+            "next": "Tiếp theo: {{question}}"
         },
         "screen": {
             "loading": "Đang đọc màn hình…",

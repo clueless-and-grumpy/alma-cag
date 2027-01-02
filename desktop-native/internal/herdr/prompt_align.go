@@ -131,8 +131,16 @@ func AlignPrompt(p *PendingPrompt, calls []ToolCall) *PendingPrompt {
 			out.Question = &q
 		}
 		out.Header = nil
-		if h, ok := best["header"].(string); ok && h != "" {
-			out.Header = &h
+		header, _ := best["header"].(string)
+		// Which of Codex's questions is up is said only on the screen.
+		if p.Header != nil && reCodexAskPlace.MatchString(*p.Header) {
+			if header != "" {
+				header += " · "
+			}
+			header += *p.Header
+		}
+		if header != "" {
+			out.Header = &header
 		}
 		// What the screen showed above it was the panel, not a command.
 		out.Context = nil

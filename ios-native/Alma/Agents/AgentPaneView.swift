@@ -3714,7 +3714,7 @@ private struct PromptContextView: View {
                     .foregroundStyle(Theme.Text.secondary)
             }
             ForEach(Array(context.detail.enumerated()), id: \.offset) { _, line in
-                Text(line).font(.footnote).foregroundStyle(Theme.Text.primary)
+                Text(PendingPrompt.shownDetail(line)).font(.footnote).foregroundStyle(Theme.Text.primary)
             }
             if let command = context.command {
                 PromptCommandView(command: command, clipped: context.clipped && !context.fromCall, showScreen: showAll)
@@ -4008,12 +4008,12 @@ private struct AgentPromptBanner: View {
                     if let prompt, prompt.tabs.count > 1, let tab = prompt.tab {
                         PromptTabs(tabs: prompt.tabs, current: tab) { go(to: $0, from: tab, in: prompt) }
                     } else if let header = prompt?.header, !header.isEmpty {
-                        Text(header)
+                        Text(PendingPrompt.shownWords(header))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Theme.Text.secondary)
                             .lineLimit(1)
                     }
-                    Text(prompt?.question ?? String(localized: "Waiting for you"))
+                    Text(prompt?.question.map(PendingPrompt.shownWords) ?? String(localized: "Waiting for you"))
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(3)
                         .contentTransition(.interpolate)
@@ -4105,7 +4105,7 @@ private struct AgentPromptBanner: View {
                                             .accessibilityIdentifier("prompt-draft")
                                     } else {
                                         VStack(alignment: .leading, spacing: 3) {
-                                            Text(option.label).foregroundStyle(Theme.Text.primary)
+                                            Text(PendingPrompt.shownWords(option.label)).foregroundStyle(Theme.Text.primary)
                                             if let detail = option.detail {
                                                 Text(detail)
                                                     .font(.caption)

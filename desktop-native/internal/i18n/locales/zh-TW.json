@@ -2808,6 +2808,9 @@
             "badExpr": "Cron 表示式有五段：分 時 日 月 週",
             "dailyAt": "每天 {{time}}",
             "weekdaysAt": "工作日 {{time}}",
+            "weekendsAt": "週末 {{time}}",
+            "daysAt": "{{days}} {{time}}",
+            "monthlyAt": "每月 {{day}} 日 {{time}}",
             "model": "模型",
             "auto": "自動",
             "modelAuto": "自動：用所在對話的模型，沒有就用預設模型",
@@ -7209,7 +7212,13 @@
             "showAll": "展開全部（{{count}} 行）",
             "showLess": "收起",
             "cancel": "取消（Esc）",
-            "submit": "提交"
+            "submit": "提交",
+            "questionOf": "第 {{n}}/{{total}} 題",
+            "oneWaiting": "有 1 個問題等你回答",
+            "manyWaiting": "有 {{count}} 個問題等你回答",
+            "answerOne": "回答問題（⇧←）",
+            "answerMany": "回答問題（⇧←）",
+            "next": "下一題：{{question}}"
         },
         "screen": {
             "loading": "正在讀取螢幕…",

@@ -2814,6 +2814,9 @@
             "badExpr": "Cron 표현식은 분 시 일 월 요일의 다섯 필드로 이루어져요",
             "dailyAt": "매일 {{time}}",
             "weekdaysAt": "평일 {{time}}",
+            "weekendsAt": "주말 {{time}}",
+            "daysAt": "{{days}} {{time}}",
+            "monthlyAt": "매월 {{day}}일 {{time}}",
             "model": "모델",
             "auto": "자동",
             "modelAuto": "자동으로 두면 채팅의 모델을 사용하고, 없으면 기본 모델을 사용해요",
@@ -7291,7 +7294,13 @@
             "showAll": "{{count}}줄 모두 표시",
             "showLess": "간단히 보기",
             "cancel": "취소 (Esc)",
-            "submit": "제출"
+            "submit": "제출",
+            "questionOf": "질문 {{n}}/{{total}}",
+            "oneWaiting": "답변을 기다리는 질문 1개",
+            "manyWaiting": "답변을 기다리는 질문 {{count}}개",
+            "answerOne": "질문에 답하기 (⇧←)",
+            "answerMany": "질문에 답하기 (⇧←)",
+            "next": "다음 질문: {{question}}"
         },
         "screen": {
             "loading": "화면 읽는 중…",

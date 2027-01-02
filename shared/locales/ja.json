@@ -2794,6 +2794,9 @@
             "badExpr": "Cron 式は5つのフィールドです：分 時 日 月 曜日",
             "dailyAt": "毎日 {{time}}",
             "weekdaysAt": "平日 {{time}}",
+            "weekendsAt": "週末 {{time}}",
+            "daysAt": "{{days}} {{time}}",
+            "monthlyAt": "毎月{{day}}日 {{time}}",
             "model": "モデル",
             "auto": "自動",
             "modelAuto": "自動：チャットのモデル、なければデフォルトモデル",
@@ -7254,7 +7257,13 @@
             "showAll": "すべて表示（{{count}} 行）",
             "showLess": "折りたたむ",
             "cancel": "キャンセル（Esc）",
-            "submit": "送信"
+            "submit": "送信",
+            "questionOf": "質問 {{n}}/{{total}}",
+            "oneWaiting": "質問が 1 件あります",
+            "manyWaiting": "質問が {{count}} 件あります",
+            "answerOne": "質問に答える（⇧←）",
+            "answerMany": "質問に答える（⇧←）",
+            "next": "次の質問：{{question}}"
         },
         "screen": {
             "loading": "画面を読み込み中…",

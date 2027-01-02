@@ -164,3 +164,82 @@ func TestCodexTurnAndQueuedScreen(t *testing.T) {
 		t.Fatalf("after dismiss: status = %v, want done", st2)
 	}
 }
+
+// The question Codex opens in the input box's place, read as the desktop
+// reads it, and the keys that answer it (X: @Puremilk_chun).
+func TestCodexQuestionPanel(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "desktop-native", "internal", "herdr", "testdata", "codex-question-panels.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name, Question, Hints string
+		Screen                []string
+		Options               []struct {
+			Number, Label string
+			Keys          [][]string
+			Erase         int
+		}
+		Cursor int
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) < 10 {
+		t.Fatalf("%d cases", len(cases))
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			screen := strings.Join(c.Screen, "\n")
+			if !WaitsOnPerson(screen) || !DialogShows(screen) || InputBoxShows(screen) {
+				t.Fatal("the question doesn't count as waiting for the person")
+			}
+			p := parsePrompt(screen)
+			if p == nil || p.question == nil || p.cursor == nil || p.hints == nil {
+				t.Fatalf("prompt = %+v", p)
+			}
+			if *p.question != c.Question || *p.cursor != c.Cursor || *p.hints != c.Hints || len(p.options) != len(c.Options) {
+				t.Fatalf("question %q cursor %d hints %q options %+v", *p.question, *p.cursor, *p.hints, p.options)
+			}
+			words := "my words"
+			for i, want := range c.Options {
+				o, erase := p.options[i], -1
+				if o.write != nil {
+					erase = o.write.erase
+				}
+				if o.number != want.Number || o.label != want.Label || erase != want.Erase || o.selected != (i == c.Cursor) {
+					t.Errorf("option %d = %+v, erase %d", i, o, erase)
+				}
+				if want.Erase < 0 {
+					got, why := answerSteps(p, i+1, nil, false)
+					if why != "" || len(got) != 1 || strings.Join(got[0].keys, " ") != strings.Join(append(moveKeys(i-c.Cursor), "enter"), " ") {
+						t.Errorf("answering %d = %+v, %q", i+1, got, why)
+					}
+					continue
+				}
+				if _, why := answerSteps(p, i+1, nil, false); why == "" {
+					t.Error("the field takes an answer without words")
+				}
+				got, why := answerSteps(p, i+1, &words, false)
+				var all []string
+				for _, s := range got {
+					if s.isText {
+						all = append(all, "text:"+s.text)
+					} else {
+						all = append(all, s.keys...)
+					}
+				}
+				var keys []string
+				for _, k := range want.Keys {
+					keys = append(keys, k...)
+				}
+				for range want.Erase {
+					keys = append(keys, "backspace")
+				}
+				if keys = append(keys, "text:my words", "enter"); why != "" || strings.Join(all, " ") != strings.Join(keys, " ") {
+					t.Errorf("writing = %v, %q, want %v", all, why, keys)
+				}
+			}
+		})
+	}
+}
