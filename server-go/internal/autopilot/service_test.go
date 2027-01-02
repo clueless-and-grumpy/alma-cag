@@ -18,13 +18,16 @@ type fakeRunner struct {
 	notifs       []string
 	finished     []string
 	reviewAnswer string
+	reviewErr    error
+	reviewAsked  []string
 	paneStatus   map[string]string
 }
 
 func (f *fakeRunner) StartTrack(ctx context.Context, req StartTrackReq) (StartTrackRes, error) {
 	wtDir := filepath.Join(filepath.Dir(f.repo), "wt-"+req.TrackID)
 	branch := "alma/run/" + req.CardID + "/" + req.TrackID
-	if _, err := CreateTrackWorktree(ctx, f.repo, wtDir, branch, "HEAD"); err != nil {
+	wtDir, branch, err := CreateTrackWorktree(ctx, f.repo, wtDir, branch, "HEAD")
+	if err != nil {
 		return StartTrackRes{}, err
 	}
 	f.mu.Lock()
@@ -62,7 +65,13 @@ func (f *fakeRunner) PaneProgress(string) *ToolProgress { return nil }
 func (f *fakeRunner) PickAccount(_ string, _ []string) string {
 	return ""
 }
-func (f *fakeRunner) Review(_ context.Context, _, _, _ string) (string, error) {
+func (f *fakeRunner) Review(_ context.Context, _, userPrompt, _ string) (string, error) {
+	f.mu.Lock()
+	f.reviewAsked = append(f.reviewAsked, userPrompt)
+	f.mu.Unlock()
+	if f.reviewErr != nil {
+		return "", f.reviewErr
+	}
 	if f.reviewAnswer != "" {
 		return f.reviewAnswer, nil
 	}

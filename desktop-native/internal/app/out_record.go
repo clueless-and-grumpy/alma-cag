@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	pathpkg "path"
 	"strconv"
 	"strings"
 	"time"
@@ -116,10 +117,11 @@ func (a *App) outRecord(c *ui.Context, p *theme.Palette, st *outPanelSt, note st
 						FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground)
 				})
 			}
-			for j := from; j < len(f.changes); j++ {
-				ch := f.changes[j]
-				a.w6DiffView(c, p, "out:"+f.id()+"#"+strconv.Itoa(j), ch.old, ch.new, f.path, 1, true)
+			changes := make([]hdcChange, 0, len(f.changes)-from)
+			for _, ch := range f.changes[from:] {
+				changes = append(changes, ch.hdcChange)
 			}
+			a.w6DiffChanges(c, p, "out:"+f.id(), changes, w6DiffOpts{path: f.path, bare: true, done: true, rows: diffListRows})
 		})
 	})
 }
@@ -143,6 +145,18 @@ func outFarPath(path, cwd string) string {
 	return rcJoin(cwd, strings.TrimPrefix(path, "./"))
 }
 
+// outFarClean is one form of an absolute path of another computer, whatever
+// its OS.
+func outFarClean(path string) string {
+	switch {
+	case path == "":
+		return ""
+	case path[0] == '/':
+		return pathpkg.Clean(path)
+	}
+	return c1ArtCleanAbs(path)
+}
+
 // artFilesHere is whether an Alma chat's files are on this computer: not a
 // remote chat's, nor any in a browser's window.
 func (a *App) artFilesHere() bool { return !a.rcRemote() && !webFileUI }
@@ -155,6 +169,33 @@ func outReadWith(cl *api.Client) func(ctx context.Context, path string) ([]byte,
 	return func(ctx context.Context, path string) ([]byte, error) {
 		return cl.ArtFetchBytes(ctx, rcAbsURL(cl, path), rcFileMax)
 	}
+}
+
+// outPicsMost is how many rows of a list show their own picture from
+// another computer: fewer than the thumbnails kept (gwThumbCap), or a long
+// list would read them over and over.
+const outPicsMost = 96
+
+// pics lets the rows show the pictures of cl's computer, and the list say
+// nothing of no files while that one is still asked. ops lives for one
+// frame; chat is the herdr chat's key, whose computer the pictures are read
+// from ("" for a.client's).
+func (ops *outOps) pics(a *App, cl *api.Client, chat string) {
+	n := 0
+	ops.picture = func(f outFile) ui.ImageSource {
+		if n++; n > outPicsMost {
+			return nil
+		}
+		u := rcAbsURL(cl, f.far)
+		if chat != "" {
+			hdcLbChats[u] = chat // gwImageClient asks that chat's computer
+		}
+		if pic := a.gwThumbFit(u, 192, 192); pic != nil {
+			return pic.src
+		}
+		return nil
+	}
+	ops.asking = func() bool { return a.outThere.first[cl.Base] > 0 }
 }
 
 // outHdFar gives ops the way to the files of a herdr chat that is not on
@@ -171,13 +212,16 @@ func (a *App) outHdFar(s *artState, sel *hdcSel, ops *outOps) {
 		cl = a.client
 	}
 	ops.read = outReadWith(cl)
+	if own := a.hdcOwner(sel); own != nil {
+		ops.pics(a, own, sel.HostID+":"+sel.Pane.ID)
+	}
 	switch {
 	case sel.Machine != "": // reached through its host's hc
-		ops.download = nil
-		if cl != nil {
-			ops.read = func(ctx context.Context, path string) ([]byte, error) {
-				return cl.HerdrMachineRead(ctx, sel.Machine, path, rcFileMax)
-			}
+		sd := a.hdcSideOf(s, sel, cl)
+		ops.read = func(ctx context.Context, path string) ([]byte, error) { return a.sideReadFile(ctx, sd, path) }
+		ops.page = func(path string) bool { return a.hdFarHas(s, sel) && a.artOpenAbsHTMLOn(cl, path) }
+		if ops.download != nil {
+			ops.download = func(f outFile) { a.webDownloadPath(sd, f.far) }
 		}
 		ops.open = func(f outFile) { a.hdcOpenRemoteFile(sel, f.far, f.line) }
 	case sel.Remote:

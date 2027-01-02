@@ -138,6 +138,8 @@ export function parsePrompt(screen: string): PendingPrompt | null {
     let whole = blankHcNotes(screen.split('\n'));
     const omp = ompApproval(whole);
     if (omp) return omp;
+    const codexQueued = codexQueuedPrompt(whole);
+    if (codexQueued) return codexQueued;
     const off = Math.max(0, whole.length - 40);
     let raw = whole.slice(off);
     // A panel beside the prompt (Claude Code's diff view) shares its rows: keep only what is left of the divider.
@@ -192,7 +194,7 @@ export function parsePrompt(screen: string): PendingPrompt | null {
     });
     const found = best as { start: number; end: number; options: PromptOption[]; submit: Submit | null } | null;
     const above = found ? lines.slice(0, found.start) : [];
-    const question = [...above].reverse().find(l => l !== '' && ![...l].every(c => '─━═╭╮╰╯'.includes(c))) ?? null;
+    const question = [...above].reverse().find(l => l !== '' && ![...l].every(c => '─━═╭╮╰╯▔▁'.includes(c))) ?? null;
     if (!found || !isMenu(raw, lines, found, question)) return trustChoice(lines);
     const prompt: PendingPrompt = { question, options: found.options, context: null, submit: null, cursor: null };
     const q = question === null ? -1 : above.lastIndexOf(question);
@@ -568,8 +570,57 @@ export function ompApproval(lines: string[]): PendingPrompt | null {
     return parseOmpApproval(lines)?.prompt ?? null;
 }
 
-/** agy's footer when it gives no keys: "? for shortcuts", or "Press up to edit queued messages" while a message waits. */
-const AGY_FOOTER = /^(\? for shortcuts|Press up to edit queued messages)\b/;
+const CODEX_QUEUED_COUNT = /^(?:[•●·]\s*)?\?\s+(\d+)\s+questions?\b/i;
+const CODEX_QUEUED_HINT = /(?:⇧←|shift\+(?:←|left))\s+to\s+answer\b/i;
+
+/**
+ * Codex CLI 0.180+ queues non-blocking request_user_input_async questions
+ * collapsed at the bottom of the TUI ("? N question(s)" + "⇧← to answer").
+ * Returns the row of the hint and queued question count, or null.
+ */
+export function codexQueuedInfo(lines: string[]): { row: number; count: number } | null {
+    const start = Math.max(0, lines.length - 25);
+    for (let i = lines.length - 1; i >= start; i--) {
+        const t = lines[i].replace(FRAME, '');
+        if (!CODEX_QUEUED_HINT.test(t)) continue;
+        for (let j = i - 1, seen = 0; j >= start && seen < 2; j--) {
+            const prev = lines[j].replace(FRAME, '');
+            if (!prev) continue;
+            seen++;
+            const m = CODEX_QUEUED_COUNT.exec(prev);
+            if (m) {
+                const count = parseInt(m[1], 10);
+                if (count > 0) return { row: i, count };
+            }
+        }
+    }
+    return null;
+}
+
+export function codexQueuedRow(lines: string[]): number {
+    return codexQueuedInfo(lines)?.row ?? -1;
+}
+
+export function codexQueuedPrompt(lines: string[]): PendingPrompt | null {
+    const info = codexQueuedInfo(lines);
+    if (!info) return null;
+    const question = info.count > 1 ? `${info.count} questions waiting` : '1 question waiting';
+    const label = info.count > 1 ? 'Answer questions (⇧←)' : 'Answer question (⇧←)';
+    return {
+        question,
+        options: [{ number: '1', label, selected: false, checked: null, keys: [['shift+left']] }],
+        context: null,
+        submit: null,
+        cursor: null,
+        hints: '⇧← to answer',
+    };
+}
+
+/**
+ * agy's footer when it gives no keys: "? for shortcuts", "Press up to edit queued messages" while a message waits, or what
+ * waits for a look and the command that opens it, "1 artifact · /artifact to review".
+ */
+const AGY_FOOTER = /^(\? for shortcuts|[Pp]ress \S+ to edit queued messages|[0-9]+ \S+ · \/[a-z]+)\b/;
 
 /**
  * Whether the screen ends in the agent's input box, its footer under it ("esc to cancel" while agy works,
@@ -579,7 +630,7 @@ const AGY_FOOTER = /^(\? for shortcuts|Press up to edit queued messages)\b/;
  */
 export function inputBoxShows(screen: string): boolean {
     const lines = blankHcNotes(screen.split(/\r?\n/));
-    if (agyApprovalRow(lines) >= 0 || ompApprovalRow(lines) >= 0) return false;
+    if (agyApprovalRow(lines) >= 0 || ompApprovalRow(lines) >= 0 || codexQueuedRow(lines) >= 0) return false;
     let h = hintRow(lines);
     if (h < 0) {
         for (let i = lines.length - 1; i >= 0; i--) {
@@ -598,7 +649,7 @@ export function inputBoxShows(screen: string): boolean {
  */
 export function dialogShows(screen: string): boolean {
     const lines = blankHcNotes(screen.split(/\r?\n/));
-    if (agyApprovalRow(lines) >= 0 || ompApprovalRow(lines) >= 0) return true;
+    if (agyApprovalRow(lines) >= 0 || ompApprovalRow(lines) >= 0 || codexQueuedRow(lines) >= 0) return true;
     const h = hintRow(lines);
     return h >= 0 && !underInputBox(lines, h) && !inputBoxBelow(lines, h);
 }
@@ -638,7 +689,7 @@ function trustChoice(lines: string[]): PendingPrompt | null {
  */
 function promptWraps(raw: string, line: string): boolean {
     if (!line || !raw || /^[\s│┃║]/.test(raw) || /[│┃║]\s*$/.test(raw)) return false;
-    if (OPTION.test(line) || CLOSING.test(line) || allIn(line, '─━═╭╮╰╯')) return false;
+    if (OPTION.test(line) || CLOSING.test(line) || allIn(line, '─━═╭╮╰╯▔▁')) return false;
     return !HINT.test(line.replace(/\([^()]*\)/g, ''));
 }
 
@@ -706,7 +757,7 @@ function screenText(rows: string[]): string {
 
 /**
  * What the question at row q is about, from the rows above it, by their shape rather than their count: up to the
- * rule that opens the panel (─ or ╭), or to the top of the screen when the panel is taller than it (clipped). In it,
+ * rule that opens the panel (─, ▔ or ╭), or to the top of the screen when the panel is taller than it (clipped). In it,
  * blocks part at blank and dashed (╌) rows, and a block's rows are quoted (│) or not: the title and detail, then the
  * command (the first quoted block), then notes. An older panel boxes it (╭) with the command indented. When none of
  * this fits, `raw` keeps the rows as the screen shows them. A port of desktop-native's promptContext.
@@ -715,7 +766,7 @@ function promptContext(raw: string[], q: number): PromptContext | null {
     let i = q - 1;
     while (i >= 0) {
         const t = raw[i].trim();
-        if (t && allIn(t, '─━═╭╮')) break;
+        if (t && allIn(t, '─━═╭╮▔▁')) break;
         i--;
     }
     const clipped = i < 0;
@@ -730,7 +781,7 @@ function promptContext(raw: string[], q: number): PromptContext | null {
     let width = 0;
     for (const l of raw.slice(Math.max(i, 0), q)) {
         const t = l.trim();
-        if (t && allIn(t, '─━═╭╮╌┄┈╍')) width = Math.max(width, textWidth(l.replace(/ +$/, '')));
+        if (t && allIn(t, '─━═╭╮╌┄┈╍▔▁')) width = Math.max(width, textWidth(l.replace(/ +$/, '')));
     }
     if (width === 0) for (const l of raw) width = Math.max(width, textWidth(l.replace(/ +$/, '')));
     width--;

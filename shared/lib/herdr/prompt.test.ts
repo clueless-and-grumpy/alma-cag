@@ -11,7 +11,7 @@ describe('a numbered list the agent wrote is no question', () => {
     // X: @Orz_C, 2026-12-08: idle agy's answer ended in "1. … 2. …" and the
     // phone showed the two items as choices to pick.
     it('reads no choice in idle agy whose answer ends in a numbered list', () => {
-        for (const name of ['report-2026-12-08-idle-list.txt', 'idle-list.txt']) {
+        for (const name of ['report-2026-12-08-idle-list.txt', 'idle-list.txt', 'idle-artifact.txt']) {
             expect(parsePrompt(agy(name)), name).toBeNull();
             expect(inputBoxShows(agy(name)), name).toBe(true);
         }
@@ -103,6 +103,20 @@ describe('a numbered list the agent wrote is no question', () => {
         expect(inputBoxShows(screen)).toBe(true);
         expect(parsePrompt(screen)).toBeNull();
     });
+
+    it('detects Codex queued follow-up async questions and ignores plain queued messages', () => {
+        const queued = '• Queued follow-up inputs\n  ? 2 questions\n    ⇧← to answer\n\n› \n  ? for shortcuts\n';
+        expect(parsePrompt(queued)).toEqual({
+            question: '2 questions waiting',
+            options: [{ number: '1', label: 'Answer questions (⇧←)', selected: false, checked: null, keys: [['shift+left']] }],
+            context: null,
+            submit: null,
+            cursor: null,
+            hints: '⇧← to answer',
+        });
+        expect(inputBoxShows(queued)).toBe(false);
+        expect(parsePrompt('• Queued follow-up inputs\n  fix lint\n  ↑ to edit last queued message\n')).toBeNull();
+    });
 });
 
 describe('omp tool-approval dialog', () => {
@@ -147,5 +161,37 @@ describe('omp tool-approval dialog', () => {
         const scroll = parsePrompt(omp('scrollbar.txt'));
         expect(scroll?.context?.raw).not.toMatch(/[█│]/);
         expect(scroll?.context?.raw).toContain('Command:\n  ✓ step 1 (allowed: rule)');
+    });
+});
+
+describe('a panel opened with a row of ▔', () => {
+    // The user, 2027-01-01: Claude Code's usage-limit menu. The row was no rule to the reader, so the chat over the
+    // menu read as what the menu was about.
+    it('takes nothing of the chat over it', () => {
+        const limit = parsePrompt(
+            [
+                '⏺ The three releases are out and checked.',
+                '',
+                '> Continue',
+                "  ⎿  You've hit your weekly limit · resets Jan 7 at 2pm",
+                '',
+                '✻ Cogitated for 3s · done 6:56 PM',
+                '▔'.repeat(60),
+                '  What do you want to do?',
+                '',
+                '  ❯ 1. Stop and wait for limit to reset',
+                '    2. Wait here, then continue automatically at Jan 7 at 2pm',
+                '    3. Switch to usage credits',
+                '',
+                '  enter to confirm · esc to cancel',
+            ].join('\n'),
+        );
+        expect(limit?.question).toBe('What do you want to do?');
+        expect(limit?.options.map(o => o.label)).toEqual([
+            'Stop and wait for limit to reset',
+            'Wait here, then continue automatically at Jan 7 at 2pm',
+            'Switch to usage credits',
+        ]);
+        expect(limit?.context).toBeNull();
     });
 });

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yetone/alma/desktop-native/internal/api"
+	"github.com/yetone/alma/desktop-native/internal/herdr"
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
@@ -56,9 +57,10 @@ type cvState struct {
 	provChecked bool
 	provModels  int
 	provNone    bool
-	provKnown   bool      // the provider list has been fetched
-	provDirty   bool      // providers changed; refetch on the next frame
-	qs          frQsState // fr_quicksetup.go
+	provList    []api.Provider // the providers a model can be had from (frQsUsable)
+	provKnown   bool           // the provider list has been fetched
+	provDirty   bool           // providers changed; refetch on the next frame
+	qs          frQsState      // fr_quicksetup.go
 
 	date cvDate
 }
@@ -87,6 +89,9 @@ func (a *App) cvEnter(route string) {
 		}
 	}
 	a.cvTeamRoute(route) // chatview_team.go: open/close the /ws/team socket
+	if !herdr.IsAgentsPath(route) {
+		a.hds.followed = "" // the next agent's page picks its computer again (hdsFollowRoute)
+	}
 	if strings.HasPrefix(route, "/") {
 		a.openThread("")
 		a.cv.page = route

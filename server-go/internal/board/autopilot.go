@@ -3,9 +3,11 @@ package board
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/yetone/alma/server-go/internal/autopilot"
 	"github.com/yetone/alma/server-go/internal/jsonx"
@@ -27,6 +29,12 @@ type progressHost interface {
 
 type accountsHost interface {
 	Accounts(agent string) []AccountInfo
+}
+
+type costHost interface {
+	// PaneCost is what the agent session in a pane has spent since a time, in
+	// USD at API prices, and that session's file; ok false when it can't be told.
+	PaneCost(ctx context.Context, paneID, computerID string, since time.Time) (usd float64, session string, ok bool)
 }
 
 // ActiveAutopilotCount returns the number of currently running autopilot runs across all boards.
@@ -51,19 +59,27 @@ func (r *boardAutopilotRunner) StartTrack(ctx context.Context, req autopilot.Sta
 	if !h.Online() {
 		return autopilot.StartTrackRes{}, errors.New("herdr is not running")
 	}
+	if err := agentRefusal(req.Agent); err != nil {
+		return autopilot.StartTrackRes{}, err
+	}
 	worktreePath := req.Cwd
 	branch := ""
 	useHerdrWorktree := req.Worktree
 	if req.Worktree && req.Cwd != "" && req.ComputerID == "" {
-		wtBaseDir := filepath.Join(os.TempDir(), "alma-autopilot-wt", req.BoardID)
+		// Every track has a folder of its own. Not under "worktrees": up to
+		// 0.4.3287 that was one worktree all the cards of a board took from
+		// each other, and one may still be there.
+		trees := filepath.Join(os.TempDir(), "alma-autopilot-wt", req.BoardID, "tracks")
 		if r.s.filesDir != "" {
-			wtBaseDir = filepath.Join(r.s.filesDir, req.BoardID, "worktrees")
+			trees = filepath.Join(r.s.filesDir, req.BoardID, "tracks")
 		}
-		brName := "alma/" + req.CardID + "-" + req.TrackID
-		if wtPath, werr := autopilot.CreateTrackWorktree(ctx, req.Cwd, wtBaseDir, brName, req.WorktreeBase); werr == nil {
+		name := req.CardID + "-" + req.TrackID
+		if wtPath, brName, werr := autopilot.CreateTrackWorktree(ctx, req.Cwd, filepath.Join(trees, name), "alma/"+name, req.WorktreeBase); werr == nil {
 			worktreePath = wtPath
 			branch = brName
 			useHerdrWorktree = false
+		} else {
+			log.Printf("[board] a folder for %s: %v", name, werr)
 		}
 	}
 
@@ -158,6 +174,14 @@ func (r *boardAutopilotRunner) Interrupt(_ context.Context, paneID string) error
 		return ih.Interrupt(paneID)
 	}
 	return nil
+}
+
+// TrackCost is what a track's agent has spent (autopilot's cost limit).
+func (r *boardAutopilotRunner) TrackCost(ctx context.Context, paneID, computerID string, since time.Time) (float64, string, bool) {
+	if ch, ok := r.s.host().(costHost); ok {
+		return ch.PaneCost(ctx, paneID, computerID, since)
+	}
+	return 0, "", false
 }
 
 func (r *boardAutopilotRunner) PaneStatus(paneID string) (string, bool) {
@@ -271,6 +295,21 @@ func (s *Service) startAutopilotCardLocked(c *Card, b *Board, to target, verifyO
 		return nil, bad("a project folder is required for autopilot verification")
 	}
 
+	pol := policyOverride
+	if pol == nil {
+		pol = effectiveAutopilot(c, b)
+	}
+	agent := c.Agent
+	if agent == "" && b != nil {
+		agent = b.Agent
+	}
+	// Said before a model is asked for a verify command, which takes a while.
+	if pol == nil || len(pol.Tracks) == 0 {
+		if err := agentRefusal(agent); err != nil {
+			return nil, err
+		}
+	}
+
 	v := verifyOverride
 	if v == nil {
 		v = effectiveVerify(c, b)
@@ -318,10 +357,6 @@ func (s *Service) startAutopilotCardLocked(c *Card, b *Board, to target, verifyO
 		}
 		v = &merged
 	}
-	pol := policyOverride
-	if pol == nil {
-		pol = effectiveAutopilot(c, b)
-	}
 	var effPol autopilot.Policy
 	if pol != nil {
 		effPol = *pol
@@ -331,10 +366,6 @@ func (s *Service) startAutopilotCardLocked(c *Card, b *Board, to target, verifyO
 	wtBase := c.WorktreeBase
 	if wtBase == "" && b != nil {
 		wtBase = b.WorktreeBase
-	}
-	agent := c.Agent
-	if agent == "" && b != nil {
-		agent = b.Agent
 	}
 	model := CardModel(c, b)
 
@@ -608,6 +639,13 @@ func (s *Service) StartCardRun(cardID string, in *jsonx.Object) (*jsonx.Object, 
 	if err != nil {
 		return nil, err
 	}
+	// Choosing a verify command can take minutes: a second try must not start
+	// a second run on the same card.
+	if s.starting[c.ID] {
+		return nil, bad("this card is already starting")
+	}
+	s.starting[c.ID] = true
+	defer delete(s.starting, c.ID)
 	b := s.boardOf(c)
 
 	var vSpec *autopilot.VerifySpec

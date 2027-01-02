@@ -7,24 +7,31 @@ import SwiftUI
 
 /// A feature the phone can leave out, by its id on the desktop.
 enum Feature: String, CaseIterable, Identifiable {
-    case bots, boards, legion, quota
+    case inbox, remoteDesktop, bots, boards, legion, quota
     case goals, permissionMode, scheduledSend, promptOptimize, sideChat
     /// Ship and its menu over an agent chat's composer; the desktop has none.
     case ship
+    /// The mics of every composer, and talking by holding the empty field.
+    /// The phones' own, like the two tabs: the desktop has neither.
+    case voiceInput
+    /// The chat list's GTD and Smart tabs.
+    case gtd, smart
     case git, terminal, browser, outputs, simulator
 
     var id: String { rawValue }
 
     static var groups: [(title: LocalizedStringKey, items: [Feature])] {
         [
-            ("Lists", [.bots, .boards, .legion, .quota]),
-            ("Chat", [.goals, .permissionMode, .scheduledSend, .promptOptimize, .sideChat, .ship]),
+            ("Lists", [.inbox, .gtd, .smart, .remoteDesktop, .bots, .boards, .legion, .quota]),
+            ("Chat", [.goals, .permissionMode, .scheduledSend, .promptOptimize, .sideChat, .ship, .voiceInput]),
             ("Tools", [.git, .terminal, .browser, .outputs, .simulator]),
         ]
     }
 
     var label: String {
         switch self {
+        case .inbox: String(localized: "Inbox")
+        case .remoteDesktop: String(localized: "Remote Desktop")
         case .bots: String(localized: "Bots & Rooms")
         case .boards: String(localized: "Boards")
         case .legion: String(localized: "legion.home.title", defaultValue: "Legion")
@@ -35,6 +42,9 @@ enum Feature: String, CaseIterable, Identifiable {
         case .promptOptimize: String(localized: "Optimize prompt")
         case .sideChat: String(localized: "Side Chat")
         case .ship: String(localized: "Ship")
+        case .voiceInput: String(localized: "Voice input")
+        case .gtd: "GTD"
+        case .smart: String(localized: "Smart")
         case .git: String(localized: "Changes & Git")
         case .terminal: String(localized: "Terminal")
         case .browser: String(localized: "Browser")
@@ -63,6 +73,21 @@ extension AppSettings {
 extension AlmaAPI {
     func setHiddenFeatures(_ ids: [String]) async throws -> AppSettings {
         let r = try check(await backend.put("/api/settings", json: .object(["general": .object(["hiddenFeatures": .array(ids.map { .string($0) })])])))
+        return AppSettings(r.json)
+    }
+
+    func setUnreadOpens(inbox: Bool) async throws -> AppSettings {
+        let r = try check(await backend.put("/api/settings", json: .object(["general": .object(["unreadOpens": .string(inbox ? "inbox" : "chat")])])))
+        return AppSettings(r.json)
+    }
+
+    func setBotApplications(_ on: Bool) async throws -> AppSettings {
+        let r = try check(await backend.put("/api/settings", json: .object(["general": .object(["botApplications": .bool(on)])])))
+        return AppSettings(r.json)
+    }
+
+    func setInboxReminder(_ at: String) async throws -> AppSettings {
+        let r = try check(await backend.put("/api/settings", json: .object(["general": .object(["inboxReminder": .string(at)])])))
         return AppSettings(r.json)
     }
 }

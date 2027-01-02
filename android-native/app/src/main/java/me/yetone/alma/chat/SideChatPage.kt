@@ -206,6 +206,10 @@ class SideChatDoor(private val scope: CoroutineScope) {
 
 val LocalSideChatDoor = staticCompositionLocalOf<SideChatDoor?> { null }
 
+/** How far past its top edge the list is laid out, to come up from
+ *  ([followGlide]): a table or a block of code is about this tall. */
+private val GLIDES_FROM = 120.dp
+
 /** The page's door, kept for its life: [make] as SideChatDoor's. */
 @Composable
 fun rememberSideChatDoor(make: (quote: ReplyTo?, question: String?) -> SideChatAsk?): SideChatDoor {
@@ -232,7 +236,7 @@ internal fun AppModel.sideChat(parent: String, agent: SideAgent?, beside: Thread
         openThreadModel(id)?.let { return it }
         if (!id.startsWith(SIDE_DRAFT_PREFIX)) return sideChat(id, side)
     }
-    val side = SideChat(SideRecord(parent), agent)
+    val side = SideChat(SideRecord(parent, run = settings.sideChatCanRun && agent?.away != true), agent)
     return lazyDraftModel(SIDE_DRAFT_PREFIX + UUID.randomUUID().toString().uppercase(), L10n.tr("Side Chat")) { it.beginSide(side, beside, asks) }
 }
 
@@ -381,7 +385,7 @@ private fun SideChatPage(
     val sideChat = L10n.tr("Side Chat")
     Column(Modifier.fillMaxSize().background(Theme.Personal.page).testTag("sideChatPage")) {
         NavBar(
-            title = { NavTitle(if (model.isSideDraft || model.title.isEmpty()) sideChat else model.title) },
+            title = { NavTitle(if (model.isSideDraft || model.title.isEmpty()) sideChat else model.title, verbatim = true) },
             inSheet = true,
             leading = {
                 if (!model.isSideDraft || others.isNotEmpty()) Box(Modifier.testTag("sideChatMenu")) {
@@ -496,7 +500,9 @@ private fun SideChatReading(
         onDispose { if (hasThinking) TextPace.stopAwaiting(awaitId) }
     }
     val hasStoppedSteers = model.stoppedUnprocessedSteerCount > 0 && !model.isGenerating
-    val hasFooter = hasThinking || model.lastError != null || hasStoppedSteers
+    val cut = CutReply.of(messages, model.isGenerating, model.lastError, room = false)
+    val cutReason = if (cut == null) null else remember(messages) { CutReason.of(CutReply.last(messages)) }
+    val hasFooter = hasThinking || model.lastError != null || cut != null || hasStoppedSteers
 
     val gapPx = with(density) { Theme.Spacing.messageGap.toPx() }
     val eightPx = with(density) { 8.dp.toPx() }
@@ -641,8 +647,9 @@ private fun SideChatReading(
     }
     // Never under a finger: a pin mid-drag fights the reader.
     val stepPin = remember(model) { StepPin() }
-    PinOnTick({ model.streamTick }, listState, { follow && !memo.dragging }, ::pinIndex, stepPin)
-    PinOnStep(listState, {
+    val glide = remember(listState) { FollowGlide(listState) }
+    PinOnTick({ model.streamTick }, listState, glide, { follow && !memo.dragging }, ::pinIndex, stepPin)
+    PinOnStep(glide, {
         val gliding = memo.pinJob?.isActive == true
         if (gliding) memo.pinAgain = true
         follow && !memo.dragging && !gliding
@@ -801,7 +808,7 @@ private fun SideChatReading(
     val holdEnd = rememberUpdatedState {
         val gliding = memo.pinJob?.isActive == true
         if (gliding) memo.pinAgain = true
-        if (follow && !memo.dragging && !gliding && !listState.isScrollInProgress) listState.requestScrollToItem(pinIndex())
+        if (follow && !memo.dragging && !gliding && !listState.isScrollInProgress) glide.pin(pinIndex())
     }
 
     // MARK: layout
@@ -850,9 +857,10 @@ private fun SideChatReading(
                             }
                         }
                     }
-                    .pointerInput(Unit) { detectTapGestures { if (imeNow) focusManager.clearFocus() } },
+                    .pointerInput(Unit) { detectTapGestures { if (imeNow) focusManager.clearFocus() } }
+                    .followGlide(glide, still = LocalReduceMotion.current, above = GLIDES_FROM),
                 state = listState,
-                contentPadding = remember(bottomPad) { InsetPadding(0.dp, 8.dp) { bottomPad() + 8.dp } },
+                contentPadding = remember(bottomPad) { InsetPadding(0.dp, GLIDES_FROM + 8.dp) { bottomPad() + 8.dp } },
                 verticalArrangement = Arrangement.spacedBy(Theme.Spacing.messageGap),
             ) {
                 val lastIdx = messages.lastIndex
@@ -899,6 +907,7 @@ private fun SideChatReading(
                                 delete = if (unsent) ({ model.discardUnsent() }) else null,
                             ) { app.scope.launch { model.retryLast() } }
                         }
+                        cut?.let { CutReplyRow(it, cutReason, model, app) }
                         if (hasStoppedSteers) StoppedSteersRow(
                             count = model.stoppedUnprocessedSteerCount,
                             send = { app.scope.launch { model.regenerateFromEnd() } },
@@ -1031,7 +1040,7 @@ private fun SideChatHint(app: AppModel, model: ThreadModel, agent: SideAgent?, o
                 }
             }
         } else {
-            LoadingHint(app.status)
+            LoadingHint(app.status, app.trouble)
         }
         return
     }

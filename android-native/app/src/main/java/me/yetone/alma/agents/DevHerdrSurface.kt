@@ -9,7 +9,9 @@
 // (its loop mark). ALMA_DEV_HERDR_SPLIT=1 shows the app's own home (on a
 // tablet the split view, ALMA_DEV_PANE opening a page beside the list).
 // ALMA_DEV_HERDR_OPEN=<pane> opens that agent's page; with
-// ALMA_DEV_HERDR_RAIL=1, p3's chat is a long one for the turn rail.
+// ALMA_DEV_HERDR_RAIL=1, p3's chat is a long one for the turn rail; with
+// ALMA_DEV_HERDR_PAPER=white|black too, blank pictures that colour fill each
+// answer, which the bar's glass stands over however far it scrolls.
 // ALMA_DEV_HERDR_NEWWS=1|dirs|browse opens New Workspace (dirs: with its
 // more folders shown); ALMA_DEV_HERDR_FOLDERS=<workspace id> its Folders sheet.
 // ALMA_DEV_HERDR_PENDING=<n>: a new tab's Creating worktree page, the
@@ -25,6 +27,9 @@
 // model sheet open.
 // ALMA_DEV_HERDR_SCHEDSEND=1|sheet: p3 has a send scheduled for 15:00 (its
 // strip over the composer); sheet opens its Schedule a Send sheet too.
+// ALMA_DEV_HERDR_SUBTREE=1 (with the rail's chat): p3 has a subagent at work,
+// and another that has stopped to wait for the two it started; =deep: one of
+// those has its own. ALMA_DEV_SUBAGENTS_OPEN=1 opens the list.
 
 package me.yetone.alma.agents
 
@@ -87,7 +92,7 @@ fun DevHerdrSurface(app: AppModel) {
         }
         DevHerdrFixture.doneTabs?.let(here::devDone)
         if (DevFlags.env("ALMA_DEV_HERDR_ICONS") == "1") here.devIcons(mapOf("w1" to DevHerdrFixture.logo()))
-        app.devUseAgents(here, asBackend = DevFlags.env("ALMA_DEV_HERDR_RAIL") == "1")
+        app.devUseAgents(here, asBackend = DevFlags.env("ALMA_DEV_HERDR_RAIL") == "1", pictures = DevFlags.env("ALMA_DEV_HERDR_PAPER") != null)
         for ((i, raw) in (DevFlags.env("ALMA_DEV_HERDR_PEERS") ?: "").split(',').filter { it.isNotBlank() }.withIndex()) {
             val offline = raw.endsWith("!")
             val name = raw.trim('!', ' ')
@@ -230,10 +235,13 @@ internal object DevHerdrFixture {
                 val tabs = JsonValue.Obj(LinkedHashMap(doneTabs.orEmpty().mapValues { JsonValue.Num(it.value.toEpochMilli().toDouble()) }))
                 return HttpResponse(200, mapOf("content-type" to "application/json"), JsonValue.of("tabs" to tabs).encoded())
             }
+            if (path.contains("-paper.png")) return HttpResponse(200, mapOf("content-type" to "image/png"), paper)
             if (path.startsWith("/api/herdr/chat") && path.contains("pane=p3") && DevFlags.env("ALMA_DEV_HERDR_RAIL") == "1") {
                 // A Claude session the computer reads as Opus 5.5 at high.
                 val settings = JsonValue.of("model" to "claude-opus-5-5", "effort" to "high", "contextTokens" to 48200)
-                return HttpResponse(200, mapOf("content-type" to "application/json"), JsonValue.of("page" to (if (DevHerdrEcho.on) DevHerdrEcho.page(railChat()["items"]?.array.orEmpty()) else railChat()), "session_id" to "dev-rail", "settings" to settings).encoded())
+                val page = if (DevHerdrEcho.on) DevHerdrEcho.page(railChat()["items"]?.array.orEmpty()) else railChat()
+                val tree = listOfNotNull(subtree?.let { "subagents" to subagentTree(deep = it == "deep") })
+                return HttpResponse(200, mapOf("content-type" to "application/json"), JsonValue.of("page" to page, "session_id" to "dev-rail", "settings" to settings, *tree.toTypedArray()).encoded())
             }
             // The running chat's brain menu: Claude's list, as the computer answers it.
             if (path.startsWith("/api/herdr/models") && DevFlags.env("ALMA_DEV_HERDR_RAIL") == "1") {
@@ -305,6 +313,35 @@ internal object DevHerdrFixture {
         )),
     )
 
+    /** A blank page of ALMA_DEV_HERDR_PAPER's colour. */
+    private val paper: ByteArray by lazy {
+        val page = android.graphics.Bitmap.createBitmap(1200, 1200, android.graphics.Bitmap.Config.ARGB_8888)
+        page.eraseColor(if (DevFlags.env("ALMA_DEV_HERDR_PAPER") == "black") android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+        java.io.ByteArrayOutputStream().also { page.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    private val subtree: String? = DevFlags.env("ALMA_DEV_HERDR_SUBTREE")
+
+    private fun agentCall(id: String, type: String, description: String, ago: Long, done: Boolean) = arrayOf<Pair<String, Any?>>(
+        "kind" to "tool", "time" to Instant.now().minusSeconds(ago).toString(),
+        "tool" to JsonValue.of("id" to id, "name" to "Agent", "done" to done, "input" to JsonValue.of("subagent_type" to type, "description" to description)),
+    )
+
+    /** What the computer reads beside p3's chat (ALMA_DEV_HERDR_SUBTREE): the
+     *  subagents a subagent started, under the one they hang on. */
+    private fun subagentTree(deep: Boolean): JsonValue {
+        fun row(id: String, parent: String?, type: String, description: String, ago: Long, ended: Long? = null) = JsonValue.of(
+            "id" to id, *agentCall(id, type, description, ago, done = ended != null),
+            *listOfNotNull(parent?.let { "parent" to it }, ended?.let { "ended" to Instant.now().minusSeconds(it).toString() }).toTypedArray(),
+        )
+        return JsonValue.Arr(listOfNotNull(
+            row("t4", null, "general-purpose", "Update the mobile apps (iOS and Android)", 756, ended = 49),
+            row("n1", "t4", "general-purpose", "Update the iOS app", 736, ended = if (deep) 20 else null),
+            if (deep) row("n3", "n1", "Explore", "Find where the clock is drawn", 95) else null,
+            row("n2", "t4", "general-purpose", "Update the Android app", 734),
+        ))
+    }
+
     /** A long chat: twelve messages sent, each answered after a few steps. */
     fun railChat(): JsonValue {
         val asks = listOf(
@@ -324,6 +361,9 @@ internal object DevHerdrFixture {
         val now = Instant.now()
         fun iso(ago: Long) = now.minusSeconds(ago).toString()
         val items = mutableListOf<JsonValue>()
+        val paper = DevFlags.env("ALMA_DEV_HERDR_PAPER")?.let { shade ->
+            (1..3).joinToString("") { "\n\n![](/Users/me/alma/out/$it-$shade-paper.png)" }
+        }.orEmpty()
         for ((i, ask) in asks.withIndex()) {
             val t = 3600L - i * 280L
             items += JsonValue.of("id" to "r${i}u", "kind" to "user", "time" to iso(t), "text" to ask)
@@ -336,7 +376,12 @@ internal object DevHerdrFixture {
                     "result" to "internal/gateway/watch.go:88: poll",
                 ),
             )
-            items += JsonValue.of("id" to "r${i}a", "kind" to "assistant", "time" to iso(t - 60), "text" to "Done with step ${i + 1}. The daemon now polls less and caches what it read, so an idle pane costs next to nothing; the rest of the work is unchanged.")
+            items += JsonValue.of("id" to "r${i}a", "kind" to "assistant", "time" to iso(t - 60), "text" to "Done with step ${i + 1}. The daemon now polls less and caches what it read, so an idle pane costs next to nothing; the rest of the work is unchanged.$paper")
+        }
+        // The chat's own of ALMA_DEV_HERDR_SUBTREE: the first has returned.
+        if (subtree != null) {
+            items += JsonValue.of("id" to "s1", *agentCall("t4", "general-purpose", "Update the mobile apps (iOS and Android)", 756, done = true))
+            items += JsonValue.of("id" to "s2", *agentCall("t5", "Explore", "Find every menu test", 608, done = false))
         }
         return JsonValue.of("start" to 0, "end" to 4000, "items" to items)
     }
@@ -359,6 +404,8 @@ internal object DevHerdrFixture {
             )
             if (c.kind != null) pane += "blocked_kind" to c.kind
             if (c.asleep) pane += "sleeping" to true
+            // ALMA_DEV_HERDR_FOLDERGONE=1: the first chat's folder was taken away.
+            if (session == "here" && id == "3" && DevFlags.env("ALMA_DEV_HERDR_FOLDERGONE") != null) pane += "folder_gone" to "/Users/me/wt/alma-fix"
             if (session == "here" && id == "3" && DevFlags.env("ALMA_DEV_HERDR_SCHEDSEND") != null) {
                 val at = java.time.ZonedDateTime.now().withHour(15).withMinute(0).withSecond(0).withNano(0)
                     .let { if (it.toInstant().toEpochMilli() < now) it.plusDays(1) else it }.toInstant().toEpochMilli()
@@ -401,7 +448,7 @@ internal object DevHerdrFixture {
             listOf(
                 Chat("w1", "claude", "blocked", "Ship the multi-computer list", "approve"),
                 Chat("w1", "codex", "working", "Port the fleet to Android"),
-                Chat("w2", "claude", "done", "Relay reconnect metrics"),
+                Chat("w2", "claude", if (subtree != null) "working" else "done", "Relay reconnect metrics"),
                 Chat("w2", "claude", "idle", "Tidy the settings page", asleep = true),
             ) + (if (DevFlags.env("ALMA_DEV_HERDR_AGYCRON") == "1") listOf(Chat("w1", "agy", "idle", "Daily commit digest")) else emptyList()) +
                 many.map { (id, n) -> Chat(id, "claude", "idle", "Look around $n") },

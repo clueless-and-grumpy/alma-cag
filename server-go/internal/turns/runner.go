@@ -197,8 +197,11 @@ type Runner struct {
 	// thread_updated, or nil); LocalRetry builds the next attempt's request
 	// (the server's idleRequest), why when it could not; RetakeGen hands the
 	// thread's generation to the next attempt (genreg.Retake).
-	FixStuck      func(ctx context.Context, rowID, errorText string) *jsonx.Object
-	DiscardFailed func(ctx context.Context, threadID, rowID string) *jsonx.Object
+	FixStuck func(ctx context.Context, rowID, errorText string) *jsonx.Object
+	// MessageMetadata merges a patch built from a row's stored metadata into
+	// it and broadcasts the row (turnerror.go).
+	MessageMetadata func(ctx context.Context, rowID string, build func(current any) (*jsonx.Object, error)) (written bool, err error)
+	DiscardFailed   func(ctx context.Context, threadID, rowID string) *jsonx.Object
 	// RollbackReplacement (G26) is rollbackFailedReplacement for a retry's
 	// empty attempt (the thread row for thread_updated, or nil).
 	RollbackReplacement func(ctx context.Context, threadID, targetID, replacementID string) *jsonx.Object
@@ -997,6 +1000,7 @@ type turn struct {
 	modelOutputs    map[string]*provider.ToolResultOutput
 	approvals       map[string]*jsjson.Object
 	captured        any
+	capturedText    bool // captured is only the UI stream's text of an error (captureUIText)
 	latestStepInput []ai.ModelMessage
 
 	// firstRow is closed once the assistant row is written (or the stream
@@ -1269,7 +1273,31 @@ func (t *turn) getInjected() []injectedPart {
 func (t *turn) setCaptured(err any, onlyIfNil bool) {
 	t.mu.Lock()
 	if !onlyIfNil || t.captured == nil {
-		t.captured = err
+		t.captured, t.capturedText = err, false
+	}
+	t.mu.Unlock()
+}
+
+// captureUIText is readUIMessageStream's onError: an error's text, kept if
+// nothing came first. The chunk it reads carries no more than that, so the
+// error's type and cause are lost, and a cut stream's own error
+// (captureCut) takes its place.
+func (t *turn) captureUIText(err error) {
+	t.mu.Lock()
+	if t.captured == nil {
+		t.captured, t.capturedText = err, true
+	}
+	t.mu.Unlock()
+}
+
+// captureCut keeps a transport cut unless an error that is more than text
+// came first. The UI stream may have read the cut's text before this runs:
+// kept, "unexpected EOF" would be a plain Error, which the retry shell does
+// not know for a cut (postmortem/882).
+func (t *turn) captureCut(err any) {
+	t.mu.Lock()
+	if t.captured == nil || t.capturedText {
+		t.captured, t.capturedText = err, false
 	}
 	t.mu.Unlock()
 }
@@ -1985,7 +2013,7 @@ func (t *turn) stream() (*nodebridge.TurnOutcome, *nodebridge.TurnError) {
 					Tools:   tools,
 					OnError: uiErrorText,
 				})),
-				OnError:          func(err error) { t.setCaptured(err, true) },
+				OnError:          t.captureUIText,
 				TerminateOnError: false,
 			})
 			// G339: a by-name call to a tool this turn left out is loaded and
@@ -2285,7 +2313,7 @@ func (t *turn) stream() (*nodebridge.TurnOutcome, *nodebridge.TurnError) {
 				prevReasoning = false
 				t.mu.Lock()
 				t.injected = nil
-				t.captured = nil
+				t.captured, t.capturedText = nil, false
 				t.mu.Unlock()
 				t.resetTimings()
 				t.steerFolded = true
@@ -2336,7 +2364,7 @@ func (t *turn) stream() (*nodebridge.TurnOutcome, *nodebridge.TurnError) {
 				prevReasoning = false
 				t.mu.Lock()
 				t.injected = nil
-				t.captured = nil
+				t.captured, t.capturedText = nil, false
 				t.mu.Unlock()
 				t.resetTimings()
 				t.steerFolded = true
@@ -3869,7 +3897,7 @@ func (t *turn) onStreamError(err any) {
 		// sees it (no trace record, no rejection check) and readUIMessageStream's
 		// onError captures it if nothing came first.
 		log.Printf("[turns] turn %s: transport cut (%v) is undici's terminated", t.p.TurnID, err)
-		t.setCaptured(err, true)
+		t.captureCut(err)
 		return
 	}
 	t.setCaptured(err, false)

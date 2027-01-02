@@ -7,18 +7,6 @@ import (
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
-// Compare with what the editor loaded, not a later list refresh.
-func (st *botsSettingsState) patchEffort(patch map[string]any) {
-	if st.editEffort == st.loadedEffort {
-		return
-	}
-	if st.editEffort == "" {
-		patch["reasoningEffort"] = nil
-	} else {
-		patch["reasoningEffort"] = st.editEffort
-	}
-}
-
 func (a *App) botsEffortOptions(m *api.CmpModel) []selOpt {
 	if !a.cmpSupportsReasoning(m) {
 		return nil

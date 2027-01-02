@@ -12,9 +12,11 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -186,6 +188,7 @@ func (h *legionHost) startLead(ctx context.Context, ref, goal, title string, sel
 }
 
 func (h *legionHost) changed() {
+	h.s.inboxPoke()
 	if h.s.Threads == nil {
 		return
 	}
@@ -334,8 +337,80 @@ func (h *legionHost) costOf(ctx context.Context, ref string, since int64) (*floa
 	if err != nil || file == "" {
 		return nil, nil
 	}
-	f, ok := legion.SessionCost(file, since, func(model string) *legion.Pricing {
-		if model == "" || h.s.Caps == nil {
+	f, ok := legion.SessionCost(file, since, h.s.agentPricing(ctx))
+	if !ok {
+		return nil, nil
+	}
+	return &f, nil
+}
+
+// agentPricing is the API price of the models a coding agent names in its
+// session file. A model of a gateway's own making ("group/auto-gpt-6-astra",
+// "auto/gpt-6.1-terra") has no price of its own on models.dev: the
+// provider in Alma that lists it knows what it costs, and failing that it is
+// the model its name ends in.
+func (s *Server) agentPricing(ctx context.Context) func(model string) *legion.Pricing {
+	var provs map[string]usageProvider
+	var ids []string
+	read := false
+	known := map[string]*legion.Pricing{}
+	price := s.modelPricing(ctx)
+	find := func(model string) *legion.Pricing {
+		if p := price(model); p != nil {
+			return p
+		}
+		if s.Caps == nil {
+			return nil
+		}
+		if !read {
+			read = true
+			if db := s.DB(); db != nil {
+				provs, _ = usageProviders(ctx, db)
+			}
+			ids = slices.Sorted(maps.Keys(provs))
+		}
+		for _, id := range ids {
+			if !provs[id].lists(model) {
+				continue
+			}
+			v, err := s.resolveModelPricing(ctx, id+":"+model, provs)
+			if err != nil {
+				continue
+			}
+			if p := legion.PricingOf(v); p != nil {
+				return p
+			}
+		}
+		if i := strings.LastIndexByte(model, '/'); i >= 0 {
+			return price(strings.TrimPrefix(model[i+1:], "auto-"))
+		}
+		return nil
+	}
+	return func(model string) *legion.Pricing {
+		if model == "" {
+			return nil
+		}
+		p, ok := known[model]
+		if !ok {
+			p = find(model)
+			known[model] = p
+		}
+		return p
+	}
+}
+
+// lists is whether the provider's model list has the model.
+func (p usageProvider) lists(model string) bool {
+	return slices.ContainsFunc(p.models, func(m any) bool {
+		o, ok := jsonx.AsObject(m)
+		return ok && o.Val("id") == any(model)
+	})
+}
+
+// modelPricing is models.dev's price of a model by its plain name.
+func (s *Server) modelPricing(ctx context.Context) func(model string) *legion.Pricing {
+	return func(model string) *legion.Pricing {
+		if model == "" || s.Caps == nil {
 			return nil
 		}
 		typ := ""
@@ -345,16 +420,12 @@ func (h *legionHost) costOf(ctx context.Context, ref string, since int64) (*floa
 		case strings.HasPrefix(model, "gpt"), strings.HasPrefix(model, "o"):
 			typ = "openai"
 		}
-		v, err := h.s.Caps.PricingSync(ctx, model, typ)
+		v, err := s.Caps.PricingSync(ctx, model, typ)
 		if err != nil {
 			return nil
 		}
 		return legion.PricingOf(v)
-	})
-	if !ok {
-		return nil, nil
 	}
-	return &f, nil
 }
 
 // almaCost is getThreadUsageSince's rows, each priced as the usage page

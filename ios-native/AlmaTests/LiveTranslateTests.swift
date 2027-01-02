@@ -77,7 +77,7 @@ final class LiveTranslateTests: XCTestCase {
         XCTAssertEqual(backend.segments, [first], "the one being written waits")
         window.isHidden = true
 
-        window = shown(LiveThinking(text: text, look: .init(font: .footnote, italic: true)))
+        window = shown(LiveThinking(text: text, look: .init(small: true)))
         try await until("the last one went out too") { backend.segments.contains(second) }
         lt.take([first, second], translations: ["点按发生在菜单打开之前，所以没有东西响应它。", "只要等按钮本身出现，测试应该就稳定了。"], skipped: [false, false])
         for (name, m) in [("bilingual", LiveMode.bilingual), ("translation", .translation)] {
@@ -280,6 +280,15 @@ final class LiveTranslateTests: XCTestCase {
         XCTAssertTrue(lt.wouldTranslate("Le test échoue parce que le menu ne est pas prêt pour les clics."))
     }
 
+    /// Nothing picked yet: the phone's own language, English where live
+    /// translation has no such one (GitHub: #1805).
+    func testTargetStartsAsThePhonesLanguage() {
+        for (tag, want) in [("ru-RU", "ru"), ("vi-VN", "vi"), ("tr-TR", "tr"), ("zh-Hans-CN", "zh-Hans"), ("zh-CN", "zh-Hans"), ("zh-Hant-TW", "zh-Hant"), ("zh-HK", "zh-Hant"), ("en-GB", "en"), ("ja-JP", "ja"), ("pt-BR", "en"), ("", "en")] {
+            XCTAssertEqual(LiveLang.own([tag]), want, tag)
+        }
+        XCTAssertEqual(LiveLang.own([]), "en")
+    }
+
     /// The quick pass answers as ICU's scripts do, character by character.
     func testScriptsAreICUs() {
         func has(_ r: NSRegularExpression, _ s: String) -> Bool { r.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil }
@@ -288,7 +297,8 @@ final class LiveTranslateTests: XCTestCase {
             guard let c = Unicode.Scalar(v) else { continue }
             let one = String(c), is_ = LiveLanguage.script(c)
             let icu: LiveLanguage.Script = has(LiveLanguage.han, one) ? .han : has(LiveLanguage.kana, one) ? .kana
-                : has(LiveLanguage.hangul, one) ? .hangul : has(LiveLanguage.latin, one) ? .latin : .none
+                : has(LiveLanguage.hangul, one) ? .hangul : has(LiveLanguage.latin, one) ? .latin
+                : has(LiveLanguage.cyrillic, one) ? .cyrillic : .none
             if is_ != icu { off.append(String(v, radix: 16)) }
         }
         XCTAssertEqual(off, [])

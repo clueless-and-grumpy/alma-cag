@@ -72,7 +72,7 @@ func TestLeadNestSidebar(t *testing.T) {
 	}
 	lx, ox := rs["The lead"].X, rs["Other chat"].X
 	for _, k := range []string{"Kid two", "Kid one"} {
-		if d := rs[k].X - lx; d < 12 || d > 20 {
+		if d := rs[k].X - lx; d < 16 || d > 24 {
 			t.Errorf("%s's title at x %.1f, the lead's at %.1f: want one step in", k, rs[k].X, lx)
 		}
 	}
@@ -174,7 +174,7 @@ func leadNestShot(tt *ui.Tester, path string) {
 	_ = os.WriteFile(path, buf.Bytes(), 0o644)
 }
 
-// "Fold a lead's chats under it" (ui.foldLeadThreads): a lead's threads
+// "Fold child chats under their main chat" (ui.foldLeadThreads): a lead's threads
 // start folded, the open one staying; the chevron still opens them, and
 // that choice outlasts the setting (Discord: Miracle-).
 func TestLeadNestFoldByDefault(t *testing.T) {

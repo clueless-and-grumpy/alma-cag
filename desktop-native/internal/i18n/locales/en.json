@@ -14,6 +14,8 @@
         "quit": "Quit Alma"
     },
     "personal": {
+        "topicMoved": "New topic, new chat",
+        "topicBack": "Earlier chat",
         "notice": {
             "approved": "Approved. The run is continuing.",
             "denied": "Declined.",
@@ -215,6 +217,7 @@
             "loopMeta": "Every {{mins}} min · run {{count}}"
         },
         "linkMenu": {
+            "unknownAlma": "This link doesn't lead anywhere in Alma",
             "open": "Open Link",
             "openInApp": "Open in Built-in Browser",
             "openExternal": "Open in System Browser",
@@ -224,6 +227,11 @@
         "sendAfterUpload": "Sends when the upload finishes",
         "uploadFailedRetry": "Upload failed · Retry",
         "retryUpload": "Retry upload",
+        "attachFailedToast": "Couldn't attach {{name}}. Please try again.",
+        "attachTooLarge": "{{name}} is over the {{size}} limit.",
+        "attachUpdateOther": "{{name}} is over 50 MB. Update Alma on {{host}} to send larger files.",
+        "theOtherComputer": "the other computer",
+        "pasteImageUnreadable": "Couldn't read the picture on the clipboard. Save it as a file and attach that.",
         "uploadFailedToast": "Couldn't upload {{name}}. Click it to retry.",
         "uploadFailedBlocks": "An image didn't upload. Retry it or remove it, then send.",
         "find": {
@@ -238,7 +246,14 @@
         "sendFailed": "Couldn't send message",
         "errorDetails": {
             "show": "Details ▸",
-            "hide": "Hide details ▾"
+            "hide": "Hide details ▾",
+            "rateLimit": "Rate limit reached — try again in a moment.",
+            "overloaded": "The model provider is temporarily overloaded.",
+            "badKey": "Authentication failed — check your API key.",
+            "tooLong": "Conversation exceeded the model's context limit.",
+            "timedOut": "The request timed out before the server answered.",
+            "refused": "Could not reach the server (connection refused).",
+            "unavailable": "The upstream provider is temporarily unavailable."
         },
         "notConnectedYet": "Not connected to the Alma server yet",
         "startedInBackground": "Started in the background",
@@ -348,6 +363,7 @@
             "cancelQuote": "Remove quote",
             "notePlaceholder": "Reply to this passage…"
         },
+        "replyInterrupted": "Reply interrupted",
         "responseInterrupted": "Response interrupted. The content above may be incomplete; send another message to continue.",
         "workedFor": "Worked for {{duration}}",
         "backgroundAgentsRunning_one": "{{count}} agent still running in the background · continues automatically when it finishes",
@@ -844,6 +860,7 @@
             "title": "Skills",
             "auto": "Auto",
             "autoDesc": "Let Alma automatically select the most relevant skills based on your message.",
+            "pickedDesc": "This chat uses only the skills you check. To use one just once, type / in your message.",
             "selectAll": "Select all",
             "clearAll": "Clear all",
             "bundled": "Built-in skills",
@@ -1077,6 +1094,8 @@
             "overBudget": "Background runs are paused until tomorrow.",
             "noLimit": "No limit",
             "report": "Report results to the main chat",
+            "newTopics": "Start a new chat when the topic changes",
+            "newTopicsHint": "The earlier chat goes to Past chats.",
             "routeEmail": "New email",
             "autoHandle": "Let these messages start work",
             "autoHandleHint": "When off, they are only noted",
@@ -1476,6 +1495,7 @@
             "chat": "Chat",
             "panel": "Side panel",
             "bots": "Bots & rooms",
+            "computers": "Computers",
             "goals": "Goals & loops",
             "openInEditor": "Open in editor",
             "simulator": "Simulator",
@@ -1549,7 +1569,11 @@
             "autoResumeUsageLimit": "Resume after usage limits",
             "unreadOpens": "Clicking an unread message",
             "unreadOpensChat": "Opens the chat",
-            "unreadOpensInbox": "Shows it in the inbox"
+            "unreadOpensInbox": "Shows it in the inbox",
+            "openAtLaunch": "Open at launch",
+            "openAtLaunchNew": "New chat",
+            "openAtLaunchBot": "Chat with {{name}}",
+            "inboxReminder": "Daily inbox reminder"
         },
         "toolModel": {
             "title": "Tool model",
@@ -1801,6 +1825,7 @@
             "infographicEnabled": "Enable infographic visualization",
             "companionEnabled": "Companion persona",
             "sidebarAlmaCard": "Alma card at the top of the sidebar",
+            "sidebarAlmaSteady": "Keep her avatar the same size when her chat opens",
             "autoCollapseReasoning": "Fold thinking",
             "autoSettle": {
                 "title": "Mark inactive threads Done",
@@ -1856,7 +1881,9 @@
             "newChats": {
                 "lastUsed": "Last used",
                 "model": "Model",
-                "effort": "Thinking depth"
+                "effort": "Thinking depth",
+                "sideChatRun": "Side chats can run commands",
+                "sideChatRunDesc": "And change files. Each side chat has its own switch"
             },
             "incognitoByDefault": "Start new chats in incognito",
             "openLinksInApp": "Open links in the built-in browser",
@@ -1902,6 +1929,7 @@
             "codeFontFamily": "Code font",
             "codeFontDefault": "Default (Ioskeley Mono)",
             "fontSize": "Font size",
+            "chatFontSize": "Chat font size",
             "small": "Small",
             "medium": "Medium",
             "large": "Large",
@@ -1929,7 +1957,7 @@
             "useSystemCaretDesc": "Use native system caret instead of custom animated caret in the input area",
             "sidebarSwitcherTrack": "Sidebar switcher background",
             "sidebarMergeAgents": "Herdr agents in Alma's sidebar",
-            "foldLeadThreads": "Fold a lead's chats under it",
+            "foldLeadThreads": "Fold child chats under their main chat",
             "botDMChatView": "Bot DMs in the chat view",
             "projectRecentLimit": "Recent chats per project",
             "largeWindowCorners": "Large window corners (26px)",
@@ -2101,6 +2129,7 @@
                 "connectedNow": "Connected now",
                 "lastSeen": "Last seen {{when}}",
                 "justNow": "just now",
+                "rename": "Rename phone",
                 "remove": "Remove phone",
                 "removeTitle": "Remove “{{name}}”?",
                 "removeDescription": "This phone loses access to this computer and stops getting notifications from it. To use it again, scan the pairing code on this page.",
@@ -2360,6 +2389,10 @@
             "switchSidebar": {
                 "label": "Switch sidebar",
                 "description": "Switch the sidebar between Alma and Herdr"
+            },
+            "openInbox": {
+                "label": "Open Inbox",
+                "description": "Open the inbox; press again to go back"
             },
             "toggleWhisper": {
                 "label": "Toggle voice input",
@@ -3298,14 +3331,14 @@
         },
         "chromeRelay": {
             "title": "Browser extension",
-            "regenerateConfirm": "Make a new auth token? The extension picks it up from its folder; one loaded from another folder has to be added again.",
+            "regenerateConfirm": "Make a new auth token? The extension gets it from Alma by itself; one loaded from another folder has to be added again.",
             "connected": "Connected",
             "disconnected": "Not connected",
             "authToken": "Auth token",
             "copied": "Copied",
             "copy": "Copy",
             "regenerate": "Regenerate",
-            "tokenDescription": "The extension reads it from its folder. Keep it secret.",
+            "tokenDescription": "The extension gets it from Alma by itself. Keep it secret.",
             "launchChrome": "Start",
             "launchDescription": "Works with Chromium and Chrome for Testing.",
             "launchUnsupported": "Google Chrome doesn't allow this. Add the extension with the steps above.",
@@ -3685,9 +3718,6 @@
         "bots": {
             "title": "Bots & rooms",
             "defaultModel": "Default model",
-            "proposals": "Proposed bots",
-            "approve": "Approve",
-            "dismiss": "Dismiss",
             "heading": "Personal bots",
             "badgeDefault": "Default",
             "unanswered": "Alma's server doesn't answer for bots and rooms right now. Restart Alma; if that doesn't help, install the latest version again.",
@@ -3706,7 +3736,6 @@
                 "planner": "Planner",
                 "evaluator": "Evaluator"
             },
-            "namePlaceholder": "Designer",
             "rolePlaceholder": "What it is good at",
             "createBot": "Create bot",
             "openDM": "Open 1:1 DM",
@@ -3723,9 +3752,7 @@
             "enabledHint": "Disabled bots do not answer mentions or join rooms.",
             "proactive": "Proactive",
             "proactiveHint": "Allow this bot to run scheduled check-ins and background tasks.",
-            "saveProfile": "Save profile",
             "soulPlaceholder": "Define this bot's persona, role, strengths, and boundaries…",
-            "saveSoul": "Save SOUL.md",
             "userTitle": "Who it talks with (USER.md)",
             "userPlaceholder": "Their name, how to address them… Empty: your own profile.",
             "groupMode": {
@@ -3758,17 +3785,10 @@
             "budget": "Budget",
             "members": "Members",
             "createRoom": "Create room",
-            "msgCreated": "Created bot {{name}}",
-            "msgSavedProfile": "Saved bot profile",
-            "msgSavedSoul": "Saved SOUL.md",
-            "msgSavedUser": "Saved USER.md",
             "msgDeleted": "Deleted bot",
-            "msgProposalApproved": "Proposal approved",
-            "msgProposalDismissed": "Proposal dismissed",
             "msgJoinedGroup": "Bot joined group chat",
             "msgLeftGroup": "Bot left group chat",
             "errPickMember": "Pick at least one bot member",
-            "msgDeletedRoom": "Deleted room",
             "avatar": "Avatar",
             "avatarFace": "Geometric",
             "avatarEmoji": "Emoji",
@@ -3831,8 +3851,6 @@
             },
             "memory": {
                 "title": "Memory",
-                "saved": "Saved MEMORY.md",
-                "save": "Save MEMORY.md",
                 "searchPlaceholder": "Search this bot's memory",
                 "placeholder": "What this bot should always remember…",
                 "notes": "Daily notes",
@@ -3843,12 +3861,30 @@
             },
             "newBot": "New bot",
             "fromTemplate": "From a template",
+            "roleFile": "Role file",
+            "roleSearch": "Search, or paste a GitHub link…",
+            "roleImport": "Import {{from}}",
+            "roleUpdate": "Update {{from}}",
+            "roleRemove": "Remove {{from}}",
+            "roleNone": "Paste a GitHub link to import role files",
+            "roleErrMissing": "GitHub has no public repository or branch at this link",
+            "roleErrMany": "Too many role files at once. Link to one of the folders instead.",
+            "roleErrEmpty": "No role files behind this link",
+            "roleErrNet": "GitHub can’t be reached",
             "change": "Change",
             "personality": "Personality",
             "chooseAnother": "Choose another…",
             "addChat": "Add a chat",
             "app": "App",
-            "join": "Join"
+            "join": "Join",
+            "handle": "Handle",
+            "message": "Message",
+            "saved": "Saved",
+            "notSaved": "Not saved",
+            "tabProfile": "Profile",
+            "tabChats": "Chats",
+            "turnOn": "Turn on",
+            "turnOff": "Turn off"
         }
     },
     "main": {
@@ -3861,9 +3897,9 @@
             "moreProviders": "More providers",
             "failed": "Couldn't connect: {{error}}",
             "keyRefused": "{{provider}} didn't accept this key. Check that it's complete and still active.",
+            "keyElsewhere": "For a key from another service, choose Custom.",
             "noModels": "No models were found for this provider.",
             "noEnabledTitle": "No models are enabled",
-            "noEnabledBody": "Enable at least one model in Settings to start chatting.",
             "enableModels": "Enable models in Settings"
         },
         "heroTitle": "Where shall we begin?",
@@ -3884,6 +3920,7 @@
         "recordingElsewhere": "Recording into “{{title}}”. Click to stop",
         "processing": "Processing speech...",
         "modelNotDownloaded": "Speech model not downloaded. Go to Settings > Speech to download.",
+        "needsCloudHere": "This computer has no speech model of its own. On the connected computer, pick a cloud provider in Settings > Speech.",
         "noAudioData": "No audio data captured",
         "noSound": "The microphone sent only silence. Check the input device in your sound settings.",
         "noSpeech": "No speech recognized",
@@ -4291,6 +4328,8 @@
             "renameCategoryTitle": "Rename category",
             "namePlaceholder": "Category name",
             "emptyName": "Enter a category name",
+            "newChat": "New chat in category",
+            "archiveChats": "Archive its chats",
             "deleteCategory": "Delete category",
             "moveToCategory": "Smart category",
             "moveToUncategorized": "Move to Uncategorized"
@@ -4793,15 +4832,20 @@
             "unreadable": "Cannot read path: {{path}}",
             "failed": "Failed to open in Alma: {{error}}"
         },
-        "deleteConfirm": "Delete this project? Its conversations are not deleted: they are hidden with the project and come back if you add this folder as a project again. The project folder is not touched.",
+        "deleteConfirm": "Delete this project? Its conversations are not deleted: they are hidden with the project until you restore it under Archived projects. The project folder is not touched.",
         "deleteFailed": "Failed to delete project",
         "deleteKeepThreads": {
             "menu": "Delete project…",
             "title": "Delete project “{{name}}”?",
             "description": "This only removes the project from Alma. The project folder is not deleted.",
-            "descriptionWithThreads": "This only removes the project from Alma. Its {{count}} conversations are kept but hidden with it, and come back if you add this folder as a project again. The project folder is not deleted.",
+            "descriptionWithThreads": "This only removes the project from Alma. Its {{count}} conversations are kept but hidden with it; to bring them back, restore the project in Settings → Projects. The project folder is not deleted.",
             "confirm": "Delete project"
         },
+        "deleted": "Project deleted",
+        "archivedProjects": "Archived projects",
+        "archivedChats": "{{count}} conversations",
+        "restore": "Restore",
+        "alreadyAdded": "“{{name}}” is already a project",
         "deleteDefaultForbidden": "The default project cannot be deleted.",
         "noWorkspaces": "No projects yet",
         "searchProjects": "Search projects…",
@@ -5388,7 +5432,8 @@
         "dockRestore": "Restore",
         "hdUnavailable": "This chat's folder can't be opened from here.",
         "hdMachineGone": "It's not there on that machine anymore.",
-        "hdMachineFilesOnly": "For a chat on {{machine}}, only its files can be shown here.",
+        "hdMachineFilesOnly": "For a chat on {{machine}}, only its files and changes can be shown here.",
+        "hdMachineGitOld": "Update Alma on the computer that connects to {{machine}} to see its commits here.",
         "changeKind": {
             "code": "Code",
             "tests": "Tests",
@@ -5405,8 +5450,6 @@
         },
         "resizeColumn": "Drag to resize, double-click to fit",
         "railPin": "Keep toolbar open",
-        "dockPin": "Keep open in this chat",
-        "dockUnpin": "Stop keeping open",
         "railUnpin": "Auto-hide toolbar",
         "railShow": "Show toolbar",
         "showExplorer": "Show explorer",
@@ -6636,6 +6679,7 @@
             "asksFirst": "{{name}} asks something before it starts. Answer it above, then send your message.",
             "agentFailed": "{{agent}} didn't start",
             "elsewhere": "In another workspace",
+            "otherComputer": "On another computer",
             "title": "New chat",
             "hintStart": "start",
             "hintWorkspace": "workspace",
@@ -6820,8 +6864,8 @@
         },
         "onboard": {
             "title": "Set up coding agents",
-            "idleDetail": "Alma installs Herdr Core and a coding agent for you. It takes a minute or two.",
-            "start": "Set up",
+            "idleDetail": "Agents run in Herdr Core, so they keep going when you close Alma.",
+            "start": "Install",
             "stoppedDetail": "Start it to see and run your coding agents here.",
             "working": "Setting things up…",
             "workingDetail": "This takes a minute or two. You can keep using Alma.",
@@ -6856,6 +6900,8 @@
                 "unsupported": "This computer isn't supported yet",
                 "needs": "Something the installer needs is missing",
                 "needsHint": "Open Details to see what, or report it and we'll help.",
+                "admin": "Herdr Core is running as administrator",
+                "adminHint": "Open a terminal as administrator, run “hc server stop”, then try again.",
                 "failed": "Something went wrong",
                 "failedHint": "Try again, or report it with the details and we'll help."
             }
@@ -6920,6 +6966,8 @@
             "cancelResume": "Don't auto-resume",
             "resumeScheduled": "Will resume at {{time}}",
             "dismiss": "Handle manually",
+            "folderGone": "The folder {{name}} is gone",
+            "folderOther": "Choose Another",
             "disconnectedTitle": "{{name}} disconnected",
             "resume": "Resume {{name}}",
             "resumeAndSend": "Resume & Send",
@@ -7004,7 +7052,22 @@
             "disconnected": "Disconnected",
             "connect": "Connect",
             "fullScreen": "Full Screen",
-            "exitFullScreen": "Exit Full Screen"
+            "exitFullScreen": "Exit Full Screen",
+            "pip": "Picture in Picture",
+            "newWindow": "Open in New Window",
+            "volume": "Volume",
+            "bringBack": "Bring Back",
+            "inWindow": "Showing in its own window",
+            "inPip": "Showing in Picture in Picture",
+            "filesCount": "{{count}} files",
+            "filesUpdate": "Update Alma on that computer to copy files.",
+            "filesReady": "Ready to paste there: {{name}}",
+            "filesHere": "Ready to paste here: {{name}}",
+            "filesFolders": "Folders can't be copied between computers. Zip them first.",
+            "filesFailed": "The files couldn't be copied. Check the connection and try again.",
+            "filesSending": "Sending {{name}} · {{percent}}",
+            "filesGetting": "Getting {{name}} · {{percent}}",
+            "filesOffer": "Get {{name}} ({{size}})"
         },
         "simulator": {
             "title": "Simulator",
@@ -7165,11 +7228,14 @@
             "loadFailed": "Couldn't load the image."
         },
         "stop": {
-            "failed": "Couldn’t stop it: {{error}}"
+            "failed": "Couldn’t stop it: {{error}}",
+            "doneCount": "Stopped {{count}} agents"
         },
         "delete": {
             "title": "Delete {{name}}?",
             "description": "The agent quits and the chat leaves Alma, its archive and past sessions included.",
+            "titleMany": "Delete {{count}} chats?",
+            "descriptionMany": "The agents quit and the chats leave Alma, its archive and past sessions included.",
             "sessionRecord": "Also delete {{agent}}'s session",
             "action": "Delete",
             "failed": "Couldn't delete it: {{error}}"
@@ -7202,6 +7268,19 @@
             "bypassTip": "Full access (skip prompts) · Click to switch",
             "restartNote": "Switching restarts {{name}} and keeps this session.",
             "sleepNote": "Applies when this chat wakes."
+        },
+        "codexHooks": {
+            "more": "Show more events",
+            "trustAll": "Trust all",
+            "trust": "Trust this hook",
+            "skip": "Don't trust",
+            "next": "Show the next one"
+        },
+        "ompAsk": {
+            "progress": "{{answered}} of {{total}} answered",
+            "review": "Send these answers?",
+            "noAnswer": "Not answered",
+            "more": "Show more choices"
         },
         "prompt": {
             "waiting": "Waiting for you",
@@ -7395,6 +7474,10 @@
         "lead": "Alma works in a tab group of its own and leaves your tabs alone.",
         "yourTab": "Your tab",
         "browser": "your browser",
+        "addTo": "Add to {{browser}}",
+        "storeHint": "Add Alma Browser on the page that opened",
+        "byHand": "Add by Hand",
+        "store": "Web Store",
         "step1": "Open the extensions page",
         "step1Paste": "Paste {{address}} into the address bar",
         "step2": "Turn on Developer mode, top right",
@@ -7589,7 +7672,12 @@
             "enableDesc": "Iterate unattended until verification passes",
             "keepOrRevertShort": "Keep or revert",
             "reviewGateDesc": "Independent reviewer checks each diff",
-            "tracksDesc": "Explore ideas simultaneously in separate worktrees"
+            "tracksDesc": "Explore ideas simultaneously in separate worktrees",
+            "limits": "Limits",
+            "limitAttempts": "Attempts",
+            "limitMinutes": "Time (minutes)",
+            "limitCost": "Cost (USD)",
+            "limitCostDesc": "Estimated at API prices. 0 for no limit"
         },
         "runs": {
             "emptyTitle": "No Autopilot runs yet",
@@ -7782,6 +7870,8 @@
         "handoff": {
             "menu": "Hand off…",
             "title": "Hand off",
+            "to": "To",
+            "newChat": "New chat",
             "agent": "Agent",
             "computer": "Computer",
             "thisComputer": "This computer",
@@ -8165,6 +8255,11 @@
         "download": "Download"
     },
     "bots": {
+        "topics": {
+            "new": "New topic",
+            "hide": "Hide its topics",
+            "show": "Show its topics"
+        },
         "responding": "{{name}} is responding…",
         "thinking": "{{name}} is thinking",
         "thinkingTwo": "{{a}} and {{b}} are thinking",
@@ -8186,7 +8281,8 @@
             "resetOrder": "Restore Default Order",
             "newRoomWith": "New room with @{{slug}}",
             "viewBubbles": "Show DMs as Bubbles",
-            "viewChat": "Show DMs in the Chat View"
+            "viewChat": "Show DMs in the Chat View",
+            "new": "New bot or room"
         },
         "room": {
             "roleLead": "Lead",
@@ -8203,6 +8299,9 @@
             "pause": "Pause",
             "pausedByUser": "Paused by user",
             "pausedReason": "Paused: {{reason}}",
+            "rename": "Rename room",
+            "delete": "Delete room",
+            "deleteDesc": "The bots stop working in it. The chat and its messages stay in your chat list.",
             "hideGoal": "Hide Goal",
             "showGoal": "Show Goal"
         },
@@ -8236,6 +8335,26 @@
             "autoThree": "{{a}}, {{b}} & {{c}}",
             "autoMore": "{{a}}, {{b}} & {{n}} more",
             "create": "Create room"
+        },
+        "apply": {
+            "title": "Applicants",
+            "for": "Applying as {{title}} for {{project}}",
+            "as": "Applying as {{title}}",
+            "row": "{{title}} for {{project}}",
+            "duties": "What it will do",
+            "hire": "Hire",
+            "notNeeded": "Not needed",
+            "see": "View",
+            "refused": "{{name}} won't ask again",
+            "positions": "Open positions",
+            "switch": "Let bots apply",
+            "switchDesc": "Once a day Alma looks at what your projects need, and a bot asks to take it on",
+            "look": "Look for open positions",
+            "lookNow": "Look now",
+            "looking": "Looking…",
+            "none": "No open positions right now",
+            "noModel": "Pick a model first, so Alma can look at your projects",
+            "failed": "Couldn't look at your projects. Try again later."
         }
     },
     "cards": {
@@ -8274,6 +8393,34 @@
         "openShareSettings": "Share settings"
     },
     "qq2006": {
+        "sfxCall": "Call",
+        "sfxGlobal": "Broadcast",
+        "sfxNudge": "Nudge",
+        "preset": "When agents finish",
+        "presetClassic": "Beep",
+        "presetKnock": "Knock",
+        "presetQuiet": "Silent",
+        "hornTip": "Go to the next friend waiting for you",
+        "newChat": "New chat",
+        "show": "QQ Show",
+        "showTip": "Another look for this friend",
+        "showNone": "Open a friend's chat first, then pick a look",
+        "tabClose": "Close tab",
+        "toolFiles": "Shared files",
+        "toolChanges": "Changes",
+        "toolSplitR": "Another chat beside this one",
+        "toolSplitD": "Another chat below this one",
+        "toolMore": "More tools",
+        "statusWaiting": "{{count}} waiting for your reply!",
+        "statusGroup": "Group: {{name}}",
+        "statusPlace": "Group: {{name}}  ·  Folder: {{path}}",
+        "groupWaiting": "Waiting for you",
+        "groupTyping": "Typing",
+        "groupFriends": "My friends (Agents)",
+        "newsCount": "[{{count}} new]",
+        "tagWaiting": "[Your turn!]",
+        "tagNew": "[New message!]",
+        "tagTyping": "[Typing…]",
         "tagline": "Ready to code today?",
         "groupPrefix": "Group: {{name}}",
         "online": "Online",
@@ -8317,7 +8464,7 @@
         "switchSkin": "Skin",
         "sfxMsg": "Beep",
         "sfxKnock": "Knock",
-        "sfxCough": "Alert"
+        "sfxCough": "Cough"
     },
     "lightbox": {
         "hintSingle": "Scroll to zoom · Esc to close",
@@ -8329,27 +8476,46 @@
         "review": "To read",
         "older": "Earlier",
         "later": "Later",
+        "read": "Read",
         "allRead": "Mark all read",
         "empty": "Nothing waits for you",
+        "none": "Congrats, you're all done",
+        "tea": "Time for a cup of tea",
         "about": {
             "approval": "Asks for permission",
             "question": "Asks you something",
-            "failed": "Stopped with an error"
+            "failed": "Stopped with an error",
+            "card": "Waits for you to accept it"
         },
         "openChat": "Open chat",
         "done": "Done",
         "keepUnread": "Keep unread",
+        "putBack": "Put back in Inbox",
         "undo": {
             "read": "“{{title}}” read",
             "readCount_one": "{{count}} read",
-            "readCount_other": "{{count}} read"
+            "readCount_other": "{{count}} read",
+            "away": "“{{title}}” put away"
         },
         "silent": "It finished without saying anything.",
         "elsewhere": "No longer in the inbox",
+        "away": "{{name}} can't be reached. You can answer once it's back.",
         "blind": "This one can only be answered in its chat.",
         "tooLate": "That turn is over, so this can no longer be answered.",
         "expired": "That turn is over. Your answer goes out as a new message.",
         "noAnswer": "Don't answer",
-        "send": "Send"
+        "send": "Send",
+        "keepInReview": "Keep in review",
+        "sendBack": "Send back: what's still missing?",
+        "openCard": "Open card",
+        "pr": {
+            "fail": "Checks failed",
+            "conflict": "Has conflicts",
+            "changes": "Changes requested",
+            "review": "Waits for review",
+            "merge": "Ready to merge"
+        },
+        "waiting": "{{count}} waiting for you",
+        "toRead": "{{count}} to read"
     }
 }

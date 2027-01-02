@@ -31,6 +31,7 @@ type ChatPane struct {
 	Disconnected    *PaneDisconnected
 	ScheduledResume *PaneScheduledResume
 	ScheduledSend   *PaneScheduledSend
+	FolderGone      string // the folder it is in, when that isn't there any more
 	Sleeping        bool
 	PermissionMode  string       // "ask" | "auto" | "bypass" | ""
 	Account         AgentAccount // the login its agent runs on
@@ -48,7 +49,7 @@ func (p ChatPane) IsSnoozed(nowMs int64) bool {
 
 // HasChat is paneHasChat.
 func (p ChatPane) HasChat() bool {
-	return ((p.SessionAgent == "claude" || p.SessionAgent == "codex" || p.SessionAgent == "agy" || p.SessionAgent == "opencode" || p.SessionAgent == "grok" || p.SessionAgent == "codebuddy") && p.SessionKind == "id") || (p.SessionAgent == "pi" && p.SessionKind != "")
+	return ((p.SessionAgent == "claude" || p.SessionAgent == "codex" || p.SessionAgent == "agy" || p.SessionAgent == "opencode" || p.SessionAgent == "grok" || p.SessionAgent == "codebuddy" || p.SessionAgent == "dim") && p.SessionKind == "id") || (p.SessionAgent == "pi" && p.SessionKind != "")
 }
 
 // OpensAsChat is paneOpensAsChat.
@@ -121,6 +122,8 @@ func (p ChatPane) AgentName() string {
 		return "Grok"
 	case "codebuddy":
 		return "CodeBuddy"
+	case "dim":
+		return "Dim"
 	case "devin":
 		return "Devin"
 	case "hermes":
@@ -264,6 +267,7 @@ func ChatPaneOf(snap Snapshot, p Pane) ChatPane {
 		Disconnected:    p.Disconnected,
 		ScheduledResume: p.ScheduledResume,
 		ScheduledSend:   p.ScheduledSend,
+		FolderGone:      p.FolderGone,
 		Sleeping:        p.Sleeping,
 		PermissionMode:  p.PermissionMode,
 		Account:         p.Account,
