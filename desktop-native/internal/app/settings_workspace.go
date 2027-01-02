@@ -30,6 +30,7 @@ type wsState struct {
 	loadSeq  int
 	showTemp bool
 	list     []api.WSWorkspace
+	archived []api.WSWorkspace // project_restore.go
 	git      map[string]bool
 
 	hosts      []api.WSRemoteHost
@@ -62,6 +63,7 @@ func (a *App) settingsWorkspace(c *ui.Context, p *theme.Palette) {
 	}
 	sgStack(c, func() {
 		a.n1WsProjectsCard(c, p, st)
+		a.wsArchivedFold(c, p, st) // project_restore.go
 		a.n1WsHostsCard(c, p, st)
 		sAdvanced(c, p, "workspace", wsAdvancedAnchors, func() {
 			a.wsAdvancedRows(c, p)
@@ -87,6 +89,7 @@ func (a *App) wsLoadWorkspaces(st *wsState) {
 	seq, temp := st.loadSeq, st.showTemp
 	go func() {
 		list, err := client.WSWorkspaces(a.ctx, temp)
+		archived, archErr := client.WSArchivedWorkspaces(a.ctx)
 		git := map[string]bool{}
 		if err == nil {
 			type res struct {
@@ -119,6 +122,9 @@ func (a *App) wsLoadWorkspaces(st *wsState) {
 				return
 			}
 			st.list, st.git = list, git
+			if archErr == nil {
+				st.archived = archived
+			}
 		})
 	}()
 }
@@ -183,11 +189,23 @@ func (a *App) wsAddWorkspace(st *wsState) {
 		}
 		w, err := client.WSCreateWorkspace(a.ctx, path, name, "")
 		if err != nil {
+			var we *api.WSError
+			known := errors.As(err, &we) && we.Workspace != nil
+			a.update(func() {
+				if known {
+					a.showSuccess(i18n.T("workspace.alreadyAdded", "“{{name}}” is already a project", "name", we.Workspace.Name), "")
+				} else {
+					a.showError(wsErrMsg(err))
+				}
+			})
 			return
 		}
 		git, _ := client.WSIsGitRepo(a.ctx, w.ID)
 		a.update(func() {
-			st.list = append([]api.WSWorkspace{*w}, st.list...)
+			// One that was archived, or known by another path, comes back as it was.
+			other := func(x api.WSWorkspace) bool { return x.ID != w.ID }
+			st.list = append([]api.WSWorkspace{*w}, wsFilter(st.list, other)...)
+			st.archived = wsFilter(st.archived, other)
 			if st.git == nil {
 				st.git = map[string]bool{}
 			}
@@ -215,6 +233,10 @@ func (a *App) wsDeleteWorkspace(st *wsState, id string) {
 		go func() {
 			err := client.WSDeleteWorkspace(a.ctx, id)
 			if err == nil {
+				a.update(func() {
+					a.projectDeletedToast(client, gone)
+					a.wsLoadWorkspaces(st)
+				})
 				return
 			}
 			a.update(func() {
@@ -297,15 +319,21 @@ func (a *App) wsSetDefault(id string) {
 	a.wsSaveGeneral("defaultWorkspaceId", id)
 }
 
+// wsGeneralOn is a general.<key> switch of the computer a's chats run on.
+// settingAt is always this computer's, so on another computer's page a
+// switch stood still while the click was saved over there (GitHub: #1838).
+func (a *App) wsGeneralOn(key string) bool {
+	general, _ := a.swTree()["general"].(map[string]any)
+	return truthy(general[key])
+}
+
 // wsAutoWorktreeAll: every git project starts its new chats in a worktree,
 // whatever its own Auto Worktree switch says.
-func (a *App) wsAutoWorktreeAll() bool { return truthy(a.settingAt("general.autoWorktreeAll")) }
+func (a *App) wsAutoWorktreeAll() bool { return a.wsGeneralOn("autoWorktreeAll") }
 
 // wsAutoCleanupWorktrees: alma-server removes a worktree's folder once all
 // its chats are archived or deleted (electron/worktree-auto-cleanup.ts).
-func (a *App) wsAutoCleanupWorktrees() bool {
-	return truthy(a.settingAt("general.autoCleanupWorktrees"))
-}
+func (a *App) wsAutoCleanupWorktrees() bool { return a.wsGeneralOn("autoCleanupWorktrees") }
 
 // wsWorktreesDirPath is where this computer's worktrees go, the auto
 // worktrees of chats and herdr's (electron/worktrees-dir.ts,
@@ -397,15 +425,20 @@ func (a *App) wsSaveGeneral(key string, v any) {
 	}
 	prevSaved, _ := deepCopy(s.saved).(map[string]any)
 	prevLocal, _ := deepCopy(s.local).(map[string]any)
-	prevTree, _ := deepCopy(a.settingsTree).(map[string]any)
+	// The tree the chats read: the host's for another computer's page.
+	held := &a.settingsTree
+	if a.rc.parent != nil {
+		held = &a.rc.settings
+	}
+	prevTree, _ := deepCopy(*held).(map[string]any)
 	apply(s.saved)
 	apply(s.local)
-	tree, _ := deepCopy(a.settingsTree).(map[string]any)
+	tree, _ := deepCopy(*held).(map[string]any)
 	if tree == nil {
 		tree = map[string]any{}
 	}
 	apply(tree)
-	a.settingsTree = tree
+	*held = tree
 	client := a.client
 	if client == nil {
 		return
@@ -413,7 +446,7 @@ func (a *App) wsSaveGeneral(key string, v any) {
 	go func() {
 		err := client.UpdateSettings(a.ctx, map[string]any{"general": general})
 		if err != nil {
-			a.update(func() { s.saved, s.local, a.settingsTree = prevSaved, prevLocal, prevTree })
+			a.update(func() { s.saved, s.local, *held = prevSaved, prevLocal, prevTree })
 		}
 	}()
 }

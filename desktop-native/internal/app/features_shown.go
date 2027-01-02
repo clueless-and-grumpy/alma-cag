@@ -53,6 +53,8 @@ const (
 	featOutputs    = "outputs"
 	featSideChat   = "sideChat"
 	featQuota      = "quota"
+	featComputers  = "computers"
+	featDesktop    = "remoteDesktop"
 )
 
 type featItem struct{ id, key, label string }
@@ -71,6 +73,8 @@ var featGroups = []featGroup{
 		{featLegion, "legion.title", "Legion"},
 		{featCrystal, "crystal.dockTitle", "Crystallization"},
 		{featQuota, "sidebar.quota.title", "Quota left"},
+		{featComputers, "settings.features.computers", "Computers"},
+		{featDesktop, "herdr.remoteScreen.desktop", "Remote Desktop"},
 	}},
 	{"settings.features.more", "More menu", []featItem{
 		{featPromptApps, "promptApps.title", "Prompt Apps"},

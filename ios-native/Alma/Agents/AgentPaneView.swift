@@ -185,6 +185,7 @@ struct AgentPaneView: View {
                 if let h { lastPane = h.pane; lastHere = h }
                 // Open on screen, a finished agent has been read.
                 agentsHere?.markRead(paneID)
+                if let at = computer ?? app.pairing?.id { app.inbox.seen(computer: at, key: "herdr:" + HerdrScope.local(paneID)) }
             }
             // A chat a card started: its title menu opens the board. Boards
             // are the computer on screen's.
@@ -204,6 +205,7 @@ struct AgentPaneView: View {
                 switch current {
                 case .chat:
                     AgentChatView(agents: agents, pane: pane, lead: lead, rail: rail, findRequest: findRequest, fileQuote: $fileQuote, sideBack: $sideBack) { withAnimation(Motion.snappy) { mode = .screen } }
+                        .topVeil(Theme.Surface.background)
                         .id(pane.id).transition(.opacity)
                         // A tapped link opens in the phone's browser; the
                         // message's long-press menu can open it on the
@@ -608,7 +610,7 @@ extension AgentPaneView {
     /// leaves some out.
     private func shownApps(_ pane: HerdrPane) -> [AgentApp] {
         AgentApp.allCases.filter { a in
-            (!a.needsFolder || pane.cwd != nil) && (a != .desktop || app.hasScreen(on: computer)) && (a.feature.map(app.settings.shows) ?? true)
+            (!a.needsFolder || pane.cwd != nil) && (a != .terminal || machine(of: pane) == nil) && (a != .desktop || app.hasScreen(on: computer)) && (a.feature.map(app.settings.shows) ?? true)
         }
     }
 
@@ -653,7 +655,8 @@ extension AgentPaneView {
         Haptics.selection()
         guard let backend = app.backend(on: computer) else { return }
         dockTab = tab
-        dock = AgentDockModel(paneID: paneID, cwd: agentsHere?.snapshot.pane(paneID)?.cwd ?? lastPane?.cwd,
+        let pane = agentsHere?.snapshot.pane(paneID) ?? lastPane
+        dock = AgentDockModel(paneID: paneID, cwd: pane?.cwd, machine: pane.flatMap(machine(of:)),
                               backend: backend, chat: agentsHere?.chatModel(for: paneID))
     }
 
@@ -1248,6 +1251,7 @@ private struct AgentChatView: View {
             let firstLoadedUserId: String?
             let runs: CommandRuns
             let cites: [String: [Cite]]
+            let sentPaths: Set<String>
             let settledStepSig: String
         }
 
@@ -1323,6 +1327,11 @@ private struct AgentChatView: View {
             let allForCites = sending.isEmpty ? items : (items + sending)
             var cites = HerdrQuote.cites(in: allForCites, paneID: paneID)
             if let old = cached?.cites, old == cites { cites = old }
+            var sentPaths = Set<String>()
+            for item in items {
+                for sent in item.tool?.sent ?? [] { sentPaths.insert(sent.path) }
+            }
+            if let old = cached?.sentPaths, old == sentPaths { sentPaths = old }
             let settledStepSig: String = {
                 let trailingID = working ? (liveGroups.last ?? olderGroups.last)?.id : nil
                 var count = 0
@@ -1357,6 +1366,7 @@ private struct AgentChatView: View {
                 firstLoadedUserId: firstLoadedUserId,
                 runs: runs,
                 cites: cites,
+                sentPaths: sentPaths,
                 settledStepSig: settledStepSig
             )
             lastItems = items
@@ -1380,6 +1390,8 @@ private struct AgentChatView: View {
     @State private var askedReplies = AskedTurn()
     /// An error agy printed only in its terminal, after the last message sent.
     @State private var failure: ScreenFailure?
+    /// The missing folder whose line was closed (AgentFolderGone.swift).
+    @State private var folderGoneClosed: String?
     /// The prompt a Stop gave back, on its way to the message field.
     /// The goal and loop sheet (AgentGoal.swift), and a command it sends.
     @State private var goalSheet: GoalSheetRequest?
@@ -1465,6 +1477,9 @@ private struct AgentChatView: View {
     /// The legion operation this pane commands or fights in, and its battle sheet.
     @State private var legion = LegionModel()
     @State private var legionShown = false
+    /// On a phone the strips over the composer are folded into a pill
+    /// (AgentStripsPill); a tap on it shows them.
+    @State private var stripsShown = ProcessInfo.processInfo.environment["ALMA_DEV_PLAN_OPEN"] == "1"
     @State private var swarmShown = !(ProcessInfo.processInfo.environment["ALMA_DEV_SWARM_TAB"] ?? "").isEmpty
     /// A member's pane picked in the sheet, opened once the sheet is gone.
     @State private var swarmPane: String?
@@ -1523,6 +1538,45 @@ private struct AgentChatView: View {
             _quotes = State(initialValue: qs)
         }
         #endif
+    }
+
+    /// What the strips say, for the pill they fold into (AgentStripsPill).
+    private var stripParts: [AgentStrips.Part] {
+        AgentStrips.parts(plan: plan.flatMap { planDismissedSig == $0.signature ? nil : $0 }, swarm: swarm.snap,
+                          legion: legion.shows ? legion.view : nil, lead: lead.showsStrip ? lead.links : nil)
+    }
+
+    /// The pill opens the strips over it; holding one thing only, that
+    /// thing itself.
+    private func stripsPill(_ parts: [AgentStrips.Part]) -> some View {
+        AgentStripsPill(parts: parts, expanded: stripsShown) {
+            switch parts.count == 1 ? parts[0].kind : nil {
+            case .swarm: swarmShown = true
+            case .legion: legionShown = true
+            case .lead: leadShown = true
+            case .tasks:
+                withAnimation(Motion.settle) {
+                    stripsShown.toggle()
+                    planShown = stripsShown
+                }
+            case nil: withAnimation(Motion.settle) { stripsShown.toggle() }
+            }
+        }
+        .transition(.scale(scale: 0.94, anchor: .leading).combined(with: .opacity))
+    }
+
+    /// Nothing else has the working bar's place (the band's chain below).
+    private var workingRow: Bool {
+        if let restart, restart.phase != .done { return false }
+        if pane.usageLimit != nil || pane.isSnoozed() { return false }
+        if asking && answered == nil && askRead { return false }
+        return rowShows
+    }
+
+    /// The working bar's line is there: for the bar, for the subagents'
+    /// pill, or held while a question is on its way.
+    private var rowShows: Bool {
+        showsWorking || !subagents.isEmpty || pane.agentStatus == .blocked && !asking && !(boxShows && !HerdrChatItem.busy(model.items + model.sending))
     }
 
     /// The swarm's and the lead's strips over the composer, each when
@@ -1747,7 +1801,18 @@ private struct AgentChatView: View {
                     }
                     // With the keyboard up the composer has the room: the
                     // strips wait under it (X: @Orz_C).
-                    if !finding && !keyboardCrowds { strips }
+                    let parts = finding || keyboardCrowds ? [] : stripParts
+                    let inRow = workingRow
+                    let folds = AgentStrips.folds(parts, workingRow: inRow, roomy: sizeClass == .regular)
+                    if !parts.isEmpty, !folds || stripsShown && AgentStrips.opens(parts) { strips }
+                    if folds, !inRow {
+                        HStack(spacing: 0) {
+                            stripsPill(parts)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, Theme.Spacing.gutter)
+                        .transition(.floatUp)
+                    }
                     if let restart, restart.phase != .done {
                         RestartBar(restart: restart, showScreen: showScreen, dismiss: { agents.dismissRestart(pane.id) }) {
                             agents.dismissRestart(pane.id)
@@ -1776,7 +1841,7 @@ private struct AgentChatView: View {
                         // view, the band's safe area, was resized and laid
                         // out again on every frame.
                         .transition(promptEntrance)
-                    } else if showsWorking || !subagents.isEmpty || pane.agentStatus == .blocked && !asking && !(boxShows && !HerdrChatItem.busy(model.items + model.sending)) {
+                    } else if rowShows {
                         if subagentsShown && !subagents.isEmpty {
                             SubagentList(subagents: subagents) { openSubagent = $0 }
                                 .padding(.horizontal, Theme.Spacing.gutter)
@@ -1789,10 +1854,12 @@ private struct AgentChatView: View {
                         // in the band, not floated over the transcript: the
                         // band's glass bar takes touches only inside itself.
                         // Only this is made again as the hint comes due.
+                        // Beside the strips' pill the bar starts too far over
+                        // for it.
                         Watching {
                             let hintDue = hint.due || GamesHintDue.already(turnStart)
                             VStack(alignment: .bubbleTip, spacing: 6) {
-                                if showsWorking && hintDue && !bubblesOpened && !stopping && !keyboardCrowds
+                                if showsWorking && !folds && hintDue && !bubblesOpened && !stopping && !keyboardCrowds
                                     && GamesHint.shows(off: gamesHintOff, snoozedUntil: gamesHintSnoozedUntil) {
                                     BubbleWrapTip {
                                         bubblesOpened = true
@@ -1813,9 +1880,10 @@ private struct AgentChatView: View {
                                         SubagentPill(count: subagents.count, expanded: $subagentsShown)
                                             .transition(.scale(scale: 0.4, anchor: .leading).combined(with: .opacity))
                                     }
+                                    if folds, inRow { stripsPill(parts) }
                                     if showsWorking {
-                                        WorkingBar(agents: agents, pane: pane, activity: statusLine?.text ?? activity, turnStart: turnStart, stopping: stopping, stop: stop,
-                                                   hint: hint) { start in
+                                        WorkingBar(agents: agents, pane: pane, activity: statusLine?.text ?? activity, turnStart: turnStart, stopping: stopping,
+                                                   tight: folds, stop: stop, hint: hint) { start in
                                             bubblesOpened = true
                                             bubbles = start
                                         }
@@ -1830,6 +1898,13 @@ private struct AgentChatView: View {
                             }
                             .animation(.timingCurve(0.23, 1, 0.32, 1, duration: 0.24), value: hintDue && !bubblesOpened && !keyboardCrowds && GamesHint.shows(off: gamesHintOff, snoozedUntil: gamesHintSnoozedUntil))
                         }
+                        .transition(.floatUp)
+                    } else if !asking, pane.agentStatus != .blocked, let path = pane.folderGone, FolderGoneStrip.shows(pane, closed: folderGoneClosed) {
+                        FolderGoneStrip(path: path, archive: agents.archivedCount != nil && HerdrArchivedChat.canArchive(pane.agent)
+                            ? { try await agents.archiveChat(pane) } : nil) {
+                            withAnimation(Motion.settle) { folderGoneClosed = path }
+                        }
+                        .padding(.horizontal, Theme.Spacing.gutter)
                         .transition(.floatUp)
                     }
                     // What the computer will type in, and when (AgentScheduledSend.swift).
@@ -1866,7 +1941,13 @@ private struct AgentChatView: View {
                 .animation(Lead.enter, value: lead.showsStrip)
                 .animation(Lead.enter, value: legion.shows)
                 .animation(Lead.enter, value: pane.scheduledSend)
+                .animation(Motion.settle, value: pane.folderGone)
                 .onChange(of: subagents.isEmpty) { _, empty in if empty { subagentsShown = false } }
+                // Reading back takes the room again; the pill stays.
+                .onChange(of: following) { _, now in
+                    guard !now, stripsShown else { return }
+                    withAnimation(Motion.settle) { stripsShown = false; planShown = false }
+                }
                 .onChange(of: showsWorking) { _, now in if !now { bubblesOpened = false } }
                 .pageSheet(item: $openSubagent, size: .half) { AgentSubagentSheet(paneID: pane.id, tool: $0) }
                 .pageSheet(isPresented: Binding { bubbles != nil } set: { if !$0 { bubbles = nil } }, size: .tall) {
@@ -1999,7 +2080,7 @@ private struct AgentChatView: View {
         .task(id: asking) { await readAsk() }
         .task(id: "\(pane.id)|\(pane.agent ?? "")|\(pane.agentStatus)") { await watchScreenAsk() }
         .task(id: answered) { await watchAnswered() }
-        .task(id: "\(pane.agentStatus == .blocked)|\(subagents.suffix(8).compactMap(\.tool?.id))") { await watchSubagentCalls() }
+        .task(id: "\(pane.agentStatus == .blocked)|\(askableSubagents)") { await watchSubagentCalls() }
         .task(id: "\(app.connectionGeneration)|\(pane.id)|\(pane.sessionID ?? "")|\(pane.agentStatus)") { await readStatusLine() }
         .onChange(of: pane.agentStatus, initial: true) { model.setWorking(pane.agentStatus == .working) }
         .onChange(of: pane.agentStatus) { model.nudge() }
@@ -2336,14 +2417,19 @@ private struct AgentChatView: View {
         return AgentPlan.fromTodos(model.todos) ?? AgentPlan.latest(in: model.items)
     }
 
-    /// Subagents still at work in this turn, oldest first.
-    private var subagents: [HerdrChatItem] {
+    /// Subagents still at work in this turn, oldest first, each followed by
+    /// the ones it started.
+    private var subagents: [SubagentNode] {
         #if DEBUG
         // Subagents at work for a simulator run: ALMA_DEV_SUBAGENTS=3.
-        if let n = ProcessInfo.processInfo.environment["ALMA_DEV_SUBAGENTS"].flatMap(Int.init) { return HerdrChatItem.devSubagents(n) }
+        if let n = ProcessInfo.processInfo.environment["ALMA_DEV_SUBAGENTS"].flatMap(Int.init) { return SubagentNode.rows(own: HerdrChatItem.devSubagents(n), nested: []) }
         #endif
-        return model.items.filter(\.isRunningSubagent)
+        return SubagentNode.rows(own: model.items.filter(\.isRunningSubagent), nested: model.nestedSubagents)
     }
+
+    /// The newest ones that may be asking the person something: one that
+    /// waits for its own asks nothing.
+    private var askableSubagents: [String] { subagents.filter { !$0.waiting }.suffix(8).map(\.id) }
 
     /// The latest turn's tool calls with no result yet: a question waiting
     /// for its answer, a command for its permission.
@@ -2356,7 +2442,7 @@ private struct AgentChatView: View {
     /// transcript, not the pane's, and the screen draws it cut short, with
     /// a panel beside it running into its rows.
     private func watchSubagentCalls() async {
-        let ids = subagents.suffix(8).compactMap(\.tool?.id)
+        let ids = askableSubagents
         let backend = agents.backend
         guard pane.agentStatus == .blocked, !ids.isEmpty else {
             subagentCalls = []
@@ -2385,7 +2471,13 @@ private struct AgentChatView: View {
     /// ask_user_question) still unanswered in the transcript: it waits on
     /// the person even when herdr calls it done. pi's went unseen on the
     /// phone while the desktop showed it (GitHub: alma-releases#566).
-    private var asksPerson: Bool { pendingCalls.contains { Part.questionToolNames.contains($0.name) } }
+    /// Codex panes are excluded: the server already reports both blocking
+    /// request_user_input and queued request_user_input_async as blocked,
+    /// and an async question dismissed with Esc stays `done: false` in the
+    /// transcript.
+    private var asksPerson: Bool {
+        pane.agent != "codex" && pendingCalls.contains { Part.questionToolNames.contains($0.name) }
+    }
     /// The prompt card's entrance: the card alone, eased out.
     private var promptEntrance: AnyTransition {
         let curve = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.3)
@@ -2442,7 +2534,7 @@ private struct AgentChatView: View {
         while !Task.isCancelled {
             if let screen = try? await agents.screen(pane, ansi: false) {
                 guard !Task.isCancelled else { return }
-                let next = PendingPrompt.screenAsks(screen)
+                let next = PendingPrompt.screenAsks(screen, codex: pane.agent == "codex")
                 if next != screenAsks { screenAsks = next }
             }
             try? await Task.sleep(for: .milliseconds(1500))
@@ -2629,6 +2721,8 @@ private struct AgentChatView: View {
             runs: derived.runs,
             cites: derived.cites,
             turnUsers: derived.turnUsers,
+            folder: pane.cwd,
+            sentPaths: derived.sentPaths,
             quote: actions.onQuote,
             rewind: rewindable ? actions.onRewind : nil,
             edit: rewindable ? actions.onEdit : nil,
@@ -3011,7 +3105,7 @@ private struct AgentChatView: View {
         let items = Array(model.items)
         let cites = derivedCache.cachedCites(items: items, paneID: model.paneID)
             ?? HerdrQuote.cites(in: items, paneID: model.paneID)
-        findHits = AgentFind.hits(findQuery, in: model.items, cites: cites, cache: findCache)
+        findHits = AgentFind.hits(findQuery, in: model.items, cites: cites, folder: pane.cwd, cache: findCache)
         if !queryChanged, let prev {
             if let i = findHits.firstIndex(where: { $0.item == prev.item && $0.line == prev.line && $0.occ == prev.occ })
                 ?? findHits.lastIndex(where: { $0.item == prev.item }) {
@@ -3113,6 +3207,8 @@ private struct WorkingBar: View {
     /// When the user's message that started this turn was written.
     let turnStart: Date?
     var stopping = false
+    /// Beside the strips' pill: Stop is its square alone.
+    var tight = false
     let stop: () -> Void
     /// Set a while into the turn: the hint over Alma offers the games.
     let hint: GamesHintDue
@@ -3139,24 +3235,30 @@ private struct WorkingBar: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(Text("Bubble Wrap"))
                 .accessibilityIdentifier("workingBarAlma")
-            Text(stopping ? String(localized: "Stopping…") : activity ?? String(localized: "Working…"))
-                .font(.footnote)
-                .foregroundStyle(Theme.Text.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .shimmer(active: true)
-            Spacer(minLength: 0)
+            // No room for a word of it beside two pills: none, rather than "W…".
+            ViewThatFits(in: .horizontal) {
+                Text(stopping ? String(localized: "Stopping…") : activity ?? String(localized: "Working…"))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Text.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .shimmer(active: true)
+                    .frame(minWidth: 48, idealWidth: 48, maxWidth: .infinity, alignment: .leading)
+                Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+            }
             Text(timerInterval: start...Date.distantFuture, countsDown: false)
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(Theme.Text.tertiary)
                 .fixedSize()
             Button(action: stop) {
-                Label("Stop", systemImage: "stop.fill")
+                Group {
+                    if tight { Label("Stop", systemImage: "stop.fill").labelStyle(.iconOnly) } else { Label("Stop", systemImage: "stop.fill") }
+                }
                     .font(.footnote.weight(.semibold))
                     .fixedSize()
                     .foregroundStyle(Theme.Text.primary)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .frame(minHeight: 30)
                     .background(Theme.Text.primary.opacity(0.08), in: Capsule())
                     .opacity(stopping ? 0 : 1)
                     .overlay { if stopping { ProgressView().controlSize(.small) } }
@@ -3606,7 +3708,7 @@ private struct PromptContextView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if context.raw == nil || !context.title.isEmpty {
+            if !context.title.isEmpty || context.raw == nil && !context.untitled {
                 Text(context.title.isEmpty ? String(localized: "Command") : context.title)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.Text.secondary)
@@ -4050,8 +4152,8 @@ private struct AgentPromptBanner: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .layoutValue(key: PromptCardScrolls.self, value: 2)
-                if editing == nil, let label = prompt.submit.flatMap({ prompt.cursor != nil ? $0.label : nil }) ?? (prompt.submitsByEnter ? String(localized: "Submit") : nil) {
-                    submitButton(label, in: prompt, ready: prompt.options.contains { o in
+                if editing == nil, let label = prompt.submitLabel ?? (prompt.submitsByEnter ? String(localized: "Submit") : nil) {
+                    submitButton(label, in: prompt, ready: prompt.submitEmpty || prompt.options.contains { o in
                         guard let sc = o.checked else { return false }
                         return pendingChecks[o.number] ?? sc
                     })
@@ -4283,16 +4385,16 @@ private struct AgentPromptBanner: View {
         }
     }
 
-    /// Esc, as the dialog's key hints offer: it goes at once, and comes back
-    /// saying why if the key doesn't reach the Mac.
+    /// Esc, as the dialog's key hints offer, or the keys that leave it: it
+    /// goes at once, and comes back saying why if the key doesn't reach the Mac.
     private func dismiss(_ seen: PendingPrompt) {
         Haptics.selection()
         onAnswer(seen)
         Task {
             var reason: String?
-            guard await confirm(seen, failed: { reason = $0 }) != nil else { return onNotSent(reason) }
+            guard let now = await confirm(seen, failed: { reason = $0 }) else { return onNotSent(reason) }
             do {
-                try await agents.sendKeys(pane, ["esc"])
+                try await send(now.cancelKeys ?? [["esc"]])
             } catch {
                 Haptics.notify(.error)
                 onNotSent(error.localizedDescription)
@@ -4314,18 +4416,32 @@ private struct AgentPromptBanner: View {
     /// the option's own keys when it has them (agy's approval panel), a
     /// pause between their groups.
     private func press(_ number: String, row: Int, in prompt: PendingPrompt) async throws {
-        if let keys = prompt.keys(of: number), !keys.isEmpty {
-            for (i, group) in keys.enumerated() {
-                if i > 0 { try await Task.sleep(for: .milliseconds(700)) }
-                try await agents.sendKeys(pane, group)
-            }
-            return
-        }
+        if let keys = prompt.keys(of: number), !keys.isEmpty { return try await send(keys) }
         if let steps = prompt.steps(to: row) {
             try await agents.sendKeys(pane, Self.move(steps) + ["enter"])
         } else {
             try await agents.sendText(pane, number)
         }
+    }
+
+    private func send(_ keys: [[String]]) async throws {
+        for (i, group) in keys.enumerated() {
+            if i > 0 { try await Task.sleep(for: .milliseconds(700)) }
+            try await agents.sendKeys(pane, group)
+        }
+    }
+
+    /// The user's words in the field the option opens (Dim's "Type your own
+    /// answer"), in place of what it holds, and sent.
+    private func fill(_ field: PendingPrompt.Write, of option: PendingPrompt.Option, with words: String) async throws {
+        if let keys = option.keys {
+            try await send(keys)
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        if field.erase > 0 { try await agents.sendKeys(pane, Array(repeating: "backspace", count: field.erase)) }
+        try await agents.sendText(pane, words)
+        try await Task.sleep(for: .milliseconds(300))
+        try await send(field.done)
     }
 
     /// Ticks the box on `row`: Enter, or Space where the keys under the
@@ -4422,6 +4538,24 @@ private struct AgentPromptBanner: View {
             guard let now = await confirm(seen) else { return }
             let i = Self.index(index, of: seen, in: now)
             let option = now.options[i]
+            if let field = option.write {
+                withAnimation(Motion.bouncy) { chosen = option.number }
+                do {
+                    try await fill(field, of: option, with: words)
+                } catch {
+                    withAnimation(Motion.snappy) {
+                        chosen = nil
+                        failure = error.localizedDescription
+                        // Another tap on the row brings the words back.
+                        draft = words
+                        draftFor = seen.options[index].number
+                    }
+                    Haptics.notify(.error)
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+                await reread()
+                return
+            }
             if option.isWriteIn {
                 guard await openWriteIn(i, in: now) else {
                     withAnimation(Motion.snappy) {
@@ -4469,9 +4603,9 @@ private struct AgentPromptBanner: View {
             Task {
                 if let now = await confirm(seen) {
                     // agy's: Enter answers from any row; else Enter on the Submit row.
-                    let keys = now.submitsByEnter ? ["enter"] : now.submit.flatMap { now.steps(to: $0.row) }.map { Self.move($0) + ["enter"] }
+                    let keys = now.submitKeys ?? (now.submitsByEnter ? [["enter"]] : now.submit.flatMap { now.steps(to: $0.row) }.map { [Self.move($0) + ["enter"]] })
                     if let keys {
-                        try? await agents.sendKeys(pane, keys)
+                        try? await send(keys)
                         try? await Task.sleep(for: .milliseconds(400))
                         await reread()
                     }
@@ -4831,11 +4965,12 @@ struct AgentComposer: View, Equatable {
     /// A list over the field is open: "/" commands or mentions.
     private var listShown: Bool { slashQuery != nil || mentionQuery != nil }
 
-    /// An empty composer offers the microphone where Send would be.
+    /// An empty composer offers the microphone where Send would be, unless
+    /// voice input is hidden (Features to Show; GitHub: #1813).
     private var showsMic: Bool {
         // A held mic stays under the finger, or the touch is lost.
         if micHeld { return true }
-        return dictation.state == .idle && !sending && attachments.isEmpty
+        return app?.settings.shows(.voiceInput) != false && dictation.state == .idle && !sending && attachments.isEmpty
             && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -4870,7 +5005,10 @@ struct AgentComposer: View, Equatable {
         case .tap, .send, .edit, .polish:
             Task {
                 let words = await dictation.finish()
-                guard !words.isEmpty else { return }
+                guard !words.isEmpty else {
+                    dictation.sayNothingHeard()
+                    return
+                }
                 Haptics.impact(.light)
                 let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 text = typed.isEmpty ? words : typed + " " + words
@@ -5728,8 +5866,8 @@ struct AgentComposer: View, Equatable {
         return ["model", "compact"].filter(names.contains)
     }
 
-    /// OpenCode's model is the computer's to switch; its /compact is not.
-    private var canCompact: Bool { pane.agent != "opencode" && modelPicker != nil || quickCommands.contains("compact") }
+    /// OpenCode's and Dim's model is the computer's to switch; their /compact is not.
+    private var canCompact: Bool { !AgentPickerState.hostSwitches(pane.agent) && modelPicker != nil || quickCommands.contains("compact") }
 
     /// What More holds: what the chat can do beyond a message.
     private var moreItems: [AttachMenuItem] {
@@ -5979,9 +6117,7 @@ struct RailProbe: UIViewRepresentable {
 
     @MainActor
     static var activeWindow: UIWindow? {
-        let windows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
+        let windows = AppScenes.mains.flatMap(\.windows)
         return windows.first(where: \.isKeyWindow) ?? windows.first
     }
 
@@ -6119,15 +6255,30 @@ struct AgentCommand: Identifiable, Equatable {
             AgentCommand("compact", String(localized: "Summarize the conversation to free up context")),
             AgentCommand("clear", String(localized: "Start a new conversation")),
             AgentCommand("model", String(localized: "Choose the model")),
-            AgentCommand("review", String(localized: "Review a pull request")),
+            AgentCommand("effort", String(localized: "Set how hard the model thinks"), hint: "<level>"),
             AgentCommand("context", String(localized: "Show how much context is used")),
+            AgentCommand("usage", String(localized: "Show usage and limits")),
+            AgentCommand("code-review", String(localized: "Review the current changes")),
+            AgentCommand("loop", String(localized: "Run a prompt again and again"), hint: "[interval] <prompt>"),
+            AgentCommand("debug", String(localized: "Find out what goes wrong in this session")),
             AgentCommand("resume", String(localized: "Resume an earlier conversation")),
         ]
         case "codex": [
             AgentCommand("compact", String(localized: "Summarize the conversation to free up context")),
             AgentCommand("new", String(localized: "Start a new conversation")),
             AgentCommand("model", String(localized: "Choose the model")),
+            AgentCommand("fast", String(localized: "Answer faster, for more of your usage")),
+            AgentCommand("permissions", String(localized: "Choose what it may do without asking")),
+            AgentCommand("status", String(localized: "Show the session's configuration and token usage")),
             AgentCommand("review", String(localized: "Review the current changes")),
+            AgentCommand("diff", String(localized: "Show the git diff, new files included")),
+            AgentCommand("plan", String(localized: "Plan before making changes")),
+            AgentCommand("goal", String(localized: "Work until a goal is reached"), hint: "<goal>"),
+            AgentCommand("resume", String(localized: "Resume an earlier conversation")),
+            AgentCommand("fork", String(localized: "Fork the conversation")),
+            AgentCommand("rename", String(localized: "Rename the conversation"), hint: "<name>"),
+            AgentCommand("skills", String(localized: "Use a skill")),
+            AgentCommand("mcp", String(localized: "List MCP tools")),
         ]
         // pi's own (Discord: -。-); those that open a full-screen view in its TUI are left out.
         case "pi": [

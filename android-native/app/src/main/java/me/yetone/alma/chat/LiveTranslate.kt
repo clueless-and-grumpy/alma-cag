@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -246,13 +247,22 @@ data class LiveLang(val code: String, val name: String) {
         val targets = listOf(
             LiveLang("zh-Hans", "简体中文"), LiveLang("zh-Hant", "繁體中文"), LiveLang("ja", "日本語"),
             LiveLang("ko", "한국어"), LiveLang("en", "English"), LiveLang("fr", "Français"),
-            LiveLang("de", "Deutsch"), LiveLang("es", "Español"),
+            LiveLang("de", "Deutsch"), LiveLang("es", "Español"), LiveLang("ru", "Русский"),
+            LiveLang("vi", "Tiếng Việt"), LiveLang("tr", "Türkçe"),
         )
         val sources: List<LiveLang> get() = listOf(LiveLang(AUTO, me.yetone.alma.support.L10n.tr("Auto-detect"))) + listOf(
             LiveLang("en", "English"), LiveLang("zh-Hans", "简体中文"), LiveLang("zh-Hant", "繁體中文"),
             LiveLang("ja", "日本語"), LiveLang("ko", "한국어"), LiveLang("es", "Español"),
-            LiveLang("fr", "Français"), LiveLang("de", "Deutsch"),
+            LiveLang("fr", "Français"), LiveLang("de", "Deutsch"), LiveLang("ru", "Русский"),
+            LiveLang("vi", "Tiếng Việt"), LiveLang("tr", "Türkçe"),
         )
+
+        /** The phone's language as a target, English where there is no such one. */
+        fun own(tag: String): String {
+            val l = java.util.Locale.forLanguageTag(tag)
+            if (l.language == "zh") return if (l.script == "Hant" || l.script.isEmpty() && l.country in setOf("TW", "HK", "MO")) "zh-Hant" else "zh-Hans"
+            return targets.firstOrNull { it.code == l.language }?.code ?: "en"
+        }
 
         /** The source is the target: nothing to translate, the feature is off. */
         fun same(source: String, target: String) = source != AUTO && source == target
@@ -306,8 +316,18 @@ object LiveTranslator {
      */
     var source by sharedStateOf(runCatching { Defaults.string(SOURCE_KEY) }.getOrNull() ?: LiveLang.AUTO)
         private set
-    var target by sharedStateOf(runCatching { Defaults.string(TARGET_KEY) }.getOrNull() ?: LiveLang.DEFAULT_TARGET)
+    var target by sharedStateOf(runCatching { firstTarget() }.getOrDefault(LiveLang.DEFAULT_TARGET))
         private set
+
+    /**
+     * Never picked: the phone's language, kept from here on. Whoever already
+     * reads translations got 简体中文 until now and keeps it.
+     */
+    private fun firstTarget(): String = Defaults.string(TARGET_KEY) ?: run {
+        val tag = androidx.core.os.LocaleListCompat.getAdjustedDefault()[0]?.toLanguageTag().orEmpty()
+        (if (mode == LiveMode.Original) LiveLang.own(tag) else LiveLang.DEFAULT_TARGET).also { Defaults.set(TARGET_KEY, it) }
+    }
+
     /** The model the computer translates with; null until it says. */
     var model by sharedStateOf<LiveModelInfo?>(null)
         private set
@@ -569,7 +589,7 @@ val LocalLiveTranslatable = compositionLocalOf { false }
  */
 @Composable
 internal fun LiveThinking(text: String, live: Boolean, style: TextStyle, color: Color) {
-    if (!LiveTranslator.active) { ThinkingWords(text, style, color); return }
+    if (!LiveTranslator.active) { ThinkingStack(text, live, style, color); return }
     // The text as it last stood still; null until first seen.
     var settled by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(if (live) null else text) {
@@ -583,6 +603,55 @@ internal fun LiveThinking(text: String, live: Boolean, style: TextStyle, color: 
         parts.forEachIndexed { i, part ->
             key(i) { ThinkingParagraph(part, writing && i == parts.lastIndex, style, color) }
         }
+    }
+}
+
+/** Thinking in pieces, so that more of it lays out only the last one again. */
+@Composable
+private fun ThinkingStack(text: String, live: Boolean, style: TextStyle, color: Color) {
+    // For as long as it is shown: cut another way once written, it would
+    // move under the reader.
+    val size = remember { if (live) ThinkingPieces.SIZE else ThinkingPieces.WHOLE }
+    val parts = remember(text, size) { ThinkingPieces.cut(text, size) }
+    if (parts.size < 2) { ThinkingWords(text, style, color); return }
+    // Only the whole's own first and last line are trimmed, as in one Text.
+    val whole = style.lineHeightStyle ?: LineHeightStyle.Default
+    Column {
+        parts.forEachIndexed { i, part ->
+            val trim = when (i) {
+                0 -> LineHeightStyle.Trim.FirstLineTop
+                parts.lastIndex -> LineHeightStyle.Trim.LastLineBottom
+                else -> LineHeightStyle.Trim.None
+            }
+            key(i) { ThinkingWords(part, style.copy(lineHeightStyle = LineHeightStyle(whole.alignment, trim)), color) }
+        }
+    }
+}
+
+/** The same cut as iOS's ThinkingPieces. */
+internal object ThinkingPieces {
+    /** A piece ends at the first line end past this many characters. */
+    const val SIZE = 400
+    /** The same for a thought that stands: one Text, but for a very long one. */
+    const val WHOLE = 3000
+
+    /**
+     * [text] in pieces, one under the other, without the line end between
+     * two: an empty line there opens the next piece. What was a piece stays
+     * one as more is written. Line ends after the last word are left out.
+     */
+    fun cut(text: String, size: Int = SIZE): List<String> {
+        var end = text.length
+        while (end > 0 && text[end - 1] == '\n') end--
+        val out = ArrayList<String>()
+        var start = 0
+        while (start < end) {
+            val at = if (start + size < end) text.indexOf('\n', start + size) else -1
+            if (at < 0 || at >= end) { out.add(text.substring(start, end)); break }
+            out.add(text.substring(start, at))
+            start = at + 1
+        }
+        return out
     }
 }
 

@@ -5,6 +5,7 @@ package app
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yetone/alma/desktop-native/internal/api"
@@ -16,17 +17,36 @@ import (
 // reply the person already answered, one whose error card is still up
 // (ts.lastError), and a genfail- row, which is itself the error.
 func msgInterruptedText(ts *threadState, m *api.Message, streaming bool) string {
-	if streaming || m.Role() != "assistant" || msgMetaBool(m, "stopped") || metaString(m, "turnEndReason") != "error" ||
-		ts.lastError != "" || strings.HasPrefix(m.Message.ID, "genfail-") {
+	if !msgWasCut(ts, m, streaming) {
 		return ""
-	}
-	if ts.data == nil {
-		return ""
-	}
-	if n := len(ts.data.Messages); n == 0 || ts.data.Messages[n-1].ID != m.ID {
-		return "" // the chat went on
 	}
 	return i18n.T("chat.responseInterrupted", "Response interrupted. The content above may be incomplete; send another message to continue.")
+}
+
+// msgWasCut reports whether m is the thread's last reply and a failure ended
+// it with nothing else on the page to say so.
+func msgWasCut(ts *threadState, m *api.Message, streaming bool) bool {
+	if streaming || ts.data == nil || ts.lastError != "" {
+		return false
+	}
+	i := msgCutAt(ts.data.Messages)
+	return i >= 0 && ts.data.Messages[i].ID == m.ID
+}
+
+// msgCutAt is where the chat's last word is a reply a failure cut off, or
+// -1. Alma's own rows after it don't count: her hourly "nothing to report"
+// answers nobody, and would have taken the notice away with it.
+func msgCutAt(msgs []api.Message) int {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := &msgs[i]
+		if m.Role() == "assistant" && metaString(m, "turnEndReason") == "error" && !msgMetaBool(m, "stopped") && !strings.HasPrefix(m.Message.ID, "genfail-") {
+			return i
+		}
+		if !msgMachineRow(m) {
+			return -1 // the chat went on
+		}
+	}
+	return -1
 }
 
 func (a *App) msgInterrupted(c *ui.Context, p *theme.Palette, ts *threadState, m *api.Message, streaming bool) {
@@ -34,10 +54,47 @@ func (a *App) msgInterrupted(c *ui.Context, p *theme.Palette, ts *threadState, m
 	if text == "" {
 		return
 	}
-	ui.Row(c.Key("msg-interrupted")).Margin(chatBlock, 0, 0, chatInset).Padding(8, 10).Gap(6).Radius(radiusMd).Role(ui.RoleStatus).
+	a.msgInterruptedRow(c, p, ts, m, text).Margin(chatBlock, 0, 0, chatInset)
+}
+
+// botIMInterrupted is the same notice under a messenger stream. The stream
+// draws no row for a reply of steps alone, so a turn cut off after them left
+// the person's message with nothing under it, as if nobody had read it
+// (postmortem/882).
+func (a *App) botIMInterrupted(c *ui.Context, p *theme.Palette, ts *threadState) {
+	if a.generating[ts.id] || ts.data == nil || ts.lastError != "" || a.redoOf(ts) != nil {
+		return
+	}
+	i := msgCutAt(ts.data.Messages)
+	if i < 0 {
+		return
+	}
+	el, er := a.botIMExtra(ts.id)
+	a.msgInterruptedRow(c, p, ts, &ts.data.Messages[i], i18n.T("chat.replyInterrupted", "Reply interrupted")).Margin(0, botIMPadX+er, 9.75, botIMPadX+el)
+}
+
+// msgInterruptedRow is the notice: what happened, why when the reply kept it
+// (errorReason), and the button that runs the turn again.
+func (a *App) msgInterruptedRow(c *ui.Context, p *theme.Palette, ts *threadState, m *api.Message, text string) ui.Element {
+	title, why, more := cutReason(m, time.Now())
+	return ui.Row(c.Key("msg-interrupted")).Padding(8, 10).Gap(6).Radius(radiusMd).Role(ui.RoleStatus).
 		Background(p.Destructive.Alpha(.06)).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, luCircleAlert).Size(13, 13).TextColor(p.Destructive).Shrink(0)
-		ui.Text(c, text).FontSize(textSm).LineHeight(1.5).TextColor(p.Destructive).Grow(1).Shrink(1)
+		icon := ui.Icon(c, luCircleAlert).Size(13, 13).TextColor(p.Destructive).Shrink(0)
+		if title == "" && why == "" {
+			ui.Text(c, text).FontSize(textSm).LineHeight(1.5).TextColor(p.Destructive).Grow(1).Shrink(1)
+		} else {
+			icon.AlignSelf(ui.Start).Margin(3, 0, 0, 0) // beside what happened, not the middle of the block
+			ui.Column(c.Key("why")).Gap(1).Grow(1).Shrink(1).Children(func() {
+				head := i18n.T("chat.replyInterrupted", "Reply interrupted")
+				if title != "" {
+					head += " · " + title
+				}
+				ui.Text(c, head).FontSize(textSm).LineHeight(1.5).TextColor(p.Destructive)
+				if why != "" {
+					a.errorReason(c, p, ts, why, more)
+				}
+			})
+		}
 		switch a.retryTurnKind(ts.id) { // retry_key.go
 		case retryTurnAgain:
 			if a.a1ErrKeyed(c, p, "retry", i18n.T("chat.retryTurn", "Retry"), a.retryTurnKeys(ts.id, retryTurnAgain)) {

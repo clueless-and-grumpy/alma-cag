@@ -49,8 +49,8 @@ func TestSbForkOf(t *testing.T) {
 
 // The plain list: forks under their source, a fork's fork under it, in
 // the list's order; a /new continuation and other chats stay put. A
-// source of forks starts open even with "Fold a lead's chats" on, and its
-// chevron folds them.
+// source of forks starts open, or folded with "Fold child chats" on (X:
+// @LockUrLep), and its mark folds and opens them.
 func TestForkNestPlainList(t *testing.T) {
 	a := New()
 	a.threads = forkTestThreads()
@@ -69,8 +69,12 @@ func TestForkNestPlainList(t *testing.T) {
 		t.Fatalf("depth %v kids %v", n.depth, n.kids)
 	}
 	a.settingsTree = map[string]any{"ui": map[string]any{"foldLeadThreads": true}}
-	if got := strings.Join(ids(), ","); got != "o1,p1,f1,f2,f3,c1" {
-		t.Fatalf("with leads folded by default: %s, want the forks open", got)
+	if got := strings.Join(ids(), ","); got != "o1,p1,c1" {
+		t.Fatalf("with child chats folded by default: %s, want the forks folded", got)
+	}
+	n.folded = map[string]bool{"p1": false}
+	if got := strings.Join(ids(), ","); got != "o1,p1,f1,f3,c1" {
+		t.Fatalf("opened by hand: %s, want its forks, with the one that has its own still folded", got)
 	}
 	n.folded = map[string]bool{"p1": true}
 	if got := strings.Join(ids(), ","); got != "o1,p1,c1" {
@@ -82,8 +86,8 @@ func TestForkNestPlainList(t *testing.T) {
 	}
 }
 
-// A routine's run the person wrote in sits under its conversation, open
-// even with "Fold a lead's chats" on, and is archived by hand only
+// A routine's run the person wrote in sits under its conversation, and is
+// archived by hand only
 // (X: @bxgz233).
 func TestRunFollowUpNests(t *testing.T) {
 	now := time.Now().UTC()
@@ -95,7 +99,6 @@ func TestRunFollowUpNests(t *testing.T) {
 		{ID: "home", Title: "Trip notes", UpdatedAt: at(2 * time.Minute)},
 		{ID: "r2", Title: "Lone check", Metadata: json.RawMessage(`{"isCron":true,"cronFor":"gone","cronFollowUp":true}`), UpdatedAt: at(3 * time.Minute)},
 	}
-	a.settingsTree = map[string]any{"ui": map[string]any{"foldLeadThreads": true}}
 	var out []string
 	for _, ri := range a.leadNestRows([]int{0, 1, 2, 3}) {
 		out = append(out, a.threads[ri].ID)
@@ -221,7 +224,7 @@ func TestForkNestGtdSidebar(t *testing.T) {
 	if fork.Y <= src.Y {
 		t.Errorf("the fork (y %.1f) is not under its source (y %.1f)", fork.Y, src.Y)
 	}
-	if d := fork.X - src.X; d < 12 || d > 20 {
+	if d := fork.X - src.X; d < 16 || d > 24 {
 		t.Errorf("the fork's title at x %.1f, its source's at %.1f: want one step in", fork.X, src.X)
 	}
 	if d := src.X - other.X; d < -1 || d > 1 {

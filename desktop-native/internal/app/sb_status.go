@@ -434,11 +434,9 @@ func (a *App) sbStatusRow(c *ui.Context, p *theme.Palette, r sbStatusRow) {
 		})
 		var fold func()
 		acts := hovered && a.ux38CanArchive(t)
-		if r.kids > 0 { // lead_nest.go: its rows fold under it
+		if r.kids > 0 { // lead_nest.go: its rows fold under it; at work, it has no Archive to make room for
 			fold = func() {
-				var over bool
-				foldClicked, over = a.sbNestFold(c, id, fg)
-				acts = a.sbFoldStill("st"+id, over, acts)
+				foldClicked = a.sbNestFold(c, id, r.kids, fg)
 			}
 		}
 		sbFoldAfter(c, func() ui.Element {
@@ -452,7 +450,7 @@ func (a *App) sbStatusRow(c *ui.Context, p *theme.Palette, r sbStatusRow) {
 		a.gwcRedact(ui.Text(c, a.sbWsDisplayName(t.WorkspaceID)).MaxLines(1).Ellipsis("…").Shrink(2).MinWidth(0).MaxWidth(90).
 			FontSize(mgTextLabel).LineHeight(1.43).TextColor(p.MutedForeground), p.MutedForeground, gwcBar)
 	})
-	if row.Clicked() && !foldClicked && !a.sbClickSelects(c, row, id, id) && !active && !(r.kind == sbStUnread && a.ibxOpenUnread("alma:"+id)) { // ibx_open.go
+	if row.Clicked() && !foldClicked && !a.sbClickSelects(c, row, id, id) && !active && !(r.kind == sbStUnread && a.ibxOpenUnread(a.rcHostID(), "alma:"+id)) { // ibx_open.go
 		a.ux21OpenRow(id)
 		// The group lists chats of every workspace: the footer's workspace
 		// follows to the one the chat is in, and the tree below opens on

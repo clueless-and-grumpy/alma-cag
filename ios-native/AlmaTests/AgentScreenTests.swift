@@ -1148,6 +1148,26 @@ final class HerdrPaneChatTests: XCTestCase {
         XCTAssertEqual(AgentLaunch.applyPermissionMode("ask", to: ["-y", "--model", "m1"], agent: .codebuddy), ["--model", "m1"])
     }
 
+    /// Dim is in the new-tab menu with its mark, opens as a chat and can be
+    /// started again in another permission mode (X: @T_t__biu).
+    func testDimIsKnownByName() {
+        XCTAssertEqual(AgentKind(rawValue: "dim"), .dim)
+        XCTAssertEqual(AgentKind.dim.title, "Dim")
+        XCTAssertTrue(AgentKind.dim.hasChat)
+        XCTAssertNotNil(UIImage(named: AgentKind.dim.image))
+        XCTAssertNotNil(UIImage(named: AgentKind.dim.menuImage))
+        let p = pane(#","agent":"dim","agent_session":{"agent":"dim","kind":"id","value":"s1"}"#)
+        XCTAssertEqual(p?.hasChat, true)
+        XCTAssertEqual(p?.opensInChat, true)
+        XCTAssertEqual(p?.canRestart, true)
+        XCTAssertEqual(p?.agentName, "Dim")
+        XCTAssertEqual(p?.supportsPermissionMode, true)
+        XCTAssertEqual(pane(#","agent":"dim""#)?.opensInChat, true)
+        XCTAssertEqual(AgentLaunch.applyPermissionMode("bypass", to: ["--model", "m1"], agent: .dim), ["--permission", "full-access", "--model", "m1"])
+        XCTAssertEqual(AgentLaunch.applyPermissionMode("ask", to: ["--permission", "full-access"], agent: .dim), ["--permission", "workspace-write"])
+        XCTAssertEqual(AgentLaunch.applyPermissionMode("ask", to: ["--permission=read-only"], agent: .dim), ["--permission=read-only"])
+    }
+
     /// CodeBuddy's screen at work: its own spinner, its tip and a waiting
     /// message above a > between two rules.
     func testCodeBuddyStatusLine() {
@@ -1373,7 +1393,7 @@ final class AgyScreenTests: XCTestCase {
     /// X: @Orz_C, 2026-12-08: idle agy's answer ended in "1. … 2. …" and
     /// the phone showed the two items as choices to pick.
     func testIdleAgyNumberedListIsNoQuestion() throws {
-        for name in ["report-2026-12-08-idle-list.txt", "idle-list.txt"] {
+        for name in ["report-2026-12-08-idle-list.txt", "idle-list.txt", "idle-artifact.txt"] {
             let s = try fixture(name)
             XCTAssertNil(PendingPrompt.parse(s), name)
             XCTAssertTrue(PendingPrompt.inputBoxShows(s), name)
@@ -1708,5 +1728,130 @@ final class OmpApprovalTests: XCTestCase {
         XCTAssertFalse(raw.contains("█"))
         XCTAssertFalse(raw.contains("│"))
         XCTAssertTrue(raw.contains("Command:\n  ✓ step 1 (allowed: rule)"))
+    }
+
+    func testCodexQueuedQuestionsAndAlign() throws {
+        let single = [
+            "• Working on deployment…",
+            "",
+            "• Queued follow-up inputs",
+            "  ? 1 question",
+            "    ⇧← to answer",
+            "",
+            "› ",
+            "  ? for shortcuts",
+        ].joined(separator: "\n")
+        XCTAssertTrue(PendingPrompt.screenDialog(single))
+        XCTAssertTrue(PendingPrompt.screenAsks(single))
+        XCTAssertFalse(PendingPrompt.inputBoxShows(single))
+        let p = try XCTUnwrap(PendingPrompt.parse(single))
+        XCTAssertEqual(p.question, "1 question waiting")
+        XCTAssertEqual(p.options.map(\.label), ["Answer question (⇧←)"])
+        XCTAssertEqual(p.keys(of: "1"), [["shift+left"]])
+        XCTAssertEqual(p.hints, "⇧← to answer")
+
+        // A numbered list in Codex's reply above the collapsed indicator must
+        // not be mistaken for the prompt.
+        let withNumberedReply = [
+            "Here are the next steps:",
+            "1. Build the project",
+            "2. Run the unit tests",
+            "",
+            "• Queued follow-up inputs",
+            "  ? 2 questions",
+            "    ⇧← to answer",
+            "",
+            "› ",
+            "  ? for shortcuts",
+        ].joined(separator: "\n")
+        XCTAssertTrue(PendingPrompt.screenDialog(withNumberedReply))
+        XCTAssertFalse(PendingPrompt.inputBoxShows(withNumberedReply))
+        let pm = try XCTUnwrap(PendingPrompt.parse(withNumberedReply))
+        XCTAssertEqual(pm.question, "2 questions waiting")
+        XCTAssertEqual(pm.options.map(\.label), ["Answer questions (⇧←)"])
+        XCTAssertEqual(pm.keys(of: "1"), [["shift+left"]])
+
+        // Normal queued user message without "? N question" / "⇧← to answer"
+        // must not parse as a prompt.
+        let plainQueued = [
+            "• Queued follow-up inputs",
+            "  fix the lint error next",
+            "  ↑ to edit last queued message",
+        ].joined(separator: "\n")
+        XCTAssertNil(PendingPrompt.parse(plainQueued))
+
+        // Aligning with a multi-question ask_user_question surfaces the first
+        // unanswered question and advances after a partial reply.
+        let q1 = "Which mode do you prefer?"
+        let q2 = "Enter a verification word."
+        let callJSON: [String: JSONValue] = [
+            "id": .string("call_async_1"),
+            "name": .string("ask_user_question"),
+            "done": .bool(false),
+            "input": .object([
+                "questions": .array([
+                    .object([
+                        "question": .string(q1),
+                        "options": .array([.object(["label": .string("Option A")]), .object(["label": .string("Option B")])]),
+                    ]),
+                    .object([
+                        "question": .string(q2),
+                        "options": .array([]),
+                    ]),
+                ]),
+            ]),
+        ]
+        let call1 = try XCTUnwrap(HerdrToolCall(.object(callJSON)))
+        let a1 = pm.aligned(with: [call1])
+        XCTAssertEqual(a1.question, q1)
+        XCTAssertEqual(a1.header, "Question 1/2")
+        XCTAssertEqual(a1.context?.detail, ["• Option A", "• Option B", "Next: \(q2)"])
+
+        var partialJSON = callJSON
+        partialJSON["result"] = .string(#"Your questions have been answered: "Which mode do you prefer?"="Option A". You can now continue with these answers in mind."#)
+        let call2 = try XCTUnwrap(HerdrToolCall(.object(partialJSON)))
+        let a2 = pm.aligned(with: [call2])
+        XCTAssertEqual(a2.question, q2)
+        XCTAssertEqual(a2.header, "Question 2/2")
+    }
+
+    /// Claude Code opens a panel with a row of ▔ now (the user, 2027-01-01).
+    /// It was no rule to the reader, so the chat over the usage-limit menu
+    /// read as what the menu was about.
+    func testPanelsTopEdge() throws {
+        let limit = try XCTUnwrap(PendingPrompt.parse([
+            "⏺ The three releases are out and checked.",
+            "",
+            "> Continue",
+            "  ⎿  You've hit your weekly limit · resets Jan 7 at 2pm",
+            "",
+            "✻ Cogitated for 3s · done 6:56 PM",
+            String(repeating: "▔", count: 60),
+            "  What do you want to do?",
+            "",
+            "  ❯ 1. Stop and wait for limit to reset",
+            "    2. Wait here, then continue automatically at Jan 7 at 2pm",
+            "    3. Switch to usage credits",
+            "",
+            "  enter to confirm · esc to cancel",
+        ].joined(separator: "\n")))
+        XCTAssertEqual(limit.question, "What do you want to do?")
+        XCTAssertEqual(limit.options.count, 3)
+        XCTAssertNil(limit.context)
+        let permission = try XCTUnwrap(PendingPrompt.parse([
+            "⏺ The three releases are out and checked.",
+            String(repeating: "▔", count: 60),
+            " Bash command",
+            " Remove the build folder",
+            String(repeating: "╌", count: 60),
+            " │ rm -rf build",
+            String(repeating: "╌", count: 60),
+            " Do you want to proceed?",
+            " ❯ 1. Yes",
+            "   2. No",
+            "",
+            " Esc to cancel",
+        ].joined(separator: "\n")))
+        XCTAssertEqual(permission.context, .init(title: "Bash command", detail: ["Remove the build folder"], command: "rm -rf build"))
     }
 }

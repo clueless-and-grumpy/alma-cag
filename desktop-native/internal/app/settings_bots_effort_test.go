@@ -1,6 +1,7 @@
 package app
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
@@ -32,8 +33,20 @@ func TestBotEffortOptions(t *testing.T) {
 	}
 }
 
+// Check the entire last patch and the number of writes, including when a
+// field must be absent rather than sent as null.
+func (s *slowBots) checkProfilePut(t *testing.T, n int, want map[string]any) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.puts) != n || !maps.Equal(s.puts[n-1], want) {
+		t.Fatalf("profile PUTs = %v, want #%d = %v", s.puts, n, want)
+	}
+}
+
 func TestBotEffortSaveAndClearOverASlowLine(t *testing.T) {
 	s, sh, st := newSlowBots(t)
+	defer s.hold(false)
 	if sh.tt.HasText("Reasoning effort") {
 		t.Fatal("no model yet, but effort is visible")
 	}
@@ -41,12 +54,16 @@ func TestBotEffortSaveAndClearOverASlowLine(t *testing.T) {
 	sh.a.models = []api.Model{{ProviderID: "p", ID: "m"}, {ProviderID: "other", ID: "m"}}
 	sh.a.models[0].Capabilities.Reasoning = true
 	st.editModel = "other:m"
-	sh.frames(2)
+	sh.until(t, "the non-reasoning model", func() bool { return !st.saves.sending && st.base.model == "other:m" })
+	s.checkProfilePut(t, 1, map[string]any{"model": "other:m"})
 	if sh.tt.HasText("Reasoning effort") {
 		t.Fatal("a non-reasoning model inherited the default model's picker")
 	}
 	st.editModel = ""
-	sh.frames(3)
+	sh.until(t, "the default model", func() bool {
+		return !st.saves.sending && st.base.model == "" && !sh.a.bots.loading && !sh.a.bots.dirty
+	})
+	s.checkProfilePut(t, 2, map[string]any{"model": nil})
 	if !sh.tt.HasText("Reasoning effort") {
 		t.Fatal("missing effort for the default model")
 	}
@@ -60,20 +77,15 @@ func TestBotEffortSaveAndClearOverASlowLine(t *testing.T) {
 	} {
 		sh.click(t, tc.from)
 		sh.frames(20)
-		sh.click(t, tc.to)
-		sh.frames(3)
 		s.hold(true)
-		sh.click(t, "Save profile")
-		sh.until(t, "the save", func() bool { return !st.busy && st.msg != "" })
+		sh.click(t, tc.to)
+		sh.until(t, "the effort autosave", func() bool {
+			return !st.saves.sending && st.base.effort == tc.effort && sh.a.bots.loading
+		})
 		sh.frames(8)
-		s.mu.Lock()
-		put := s.puts[i]
-		s.mu.Unlock()
-		if got, ok := put["reasoningEffort"]; !ok || got != tc.wire {
-			t.Errorf("PUT = %v, want reasoningEffort: %v", put, tc.wire)
-		}
 		check := func() {
 			t.Helper()
+			s.checkProfilePut(t, i+3, map[string]any{"reasoningEffort": tc.wire})
 			if st.editEffort != tc.effort || botEditOf(sh.a.botByID("writer")).effort != tc.effort || !sh.tt.HasText(tc.to) || sh.tt.HasText("Save profile") {
 				t.Errorf("want %q in the editor and list after save, got %q, %v", tc.effort, st.editEffort, sh.tt.Texts())
 			}
@@ -96,32 +108,61 @@ func TestBotEffortUneditedIsNotSent(t *testing.T) {
 	st.editDesc = "Writer's role"
 	sh.a.botsSaveProfile(st, "writer")
 	st.editName = "Still typing"
-	sh.until(t, "the save", func() bool { return !st.busy })
-	sh.a.botsSaveProfile(st, "writer")
-	sh.until(t, "the next save", func() bool { return !st.busy })
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, put := range s.puts {
-		if _, sent := put["reasoningEffort"]; sent || st.editEffort != "max" {
-			t.Fatalf("PUT = %v, editor effort = %q", put, st.editEffort)
-		}
+	sh.until(t, "the role save", func() bool { return !st.saves.sending && st.base.desc == "Writer's role" })
+	s.checkProfilePut(t, 1, map[string]any{"description": "Writer's role"})
+	if st.editName != "Still typing" || st.editEffort != "max" || st.base.effort != "max" {
+		t.Fatalf("editor = %+v, base = %+v", st.edit(), st.base)
+	}
+	sh.until(t, "the name autosave", func() bool { return !st.saves.sending && st.base.name == "Still typing" })
+	s.checkProfilePut(t, 2, map[string]any{"name": "Still typing"})
+	if st.editEffort != "max" || botEditOf(sh.a.botByID("writer")).effort != "max" {
+		t.Fatalf("lost the other client's effort: %+v", st.edit())
 	}
 }
 
 func TestBotEffortChangedWhileSaving(t *testing.T) {
 	s, sh, st := newSlowBots(t)
 	st.editEffort = "high"
-	sh.a.botsSaveProfile(st, "writer")
-	st.editEffort = "" // Back to the old value, without leaving the editor.
-	sh.until(t, "the save", func() bool { return !st.busy })
-	if st.editEffort != "" || !sh.tt.HasText("Save profile") {
-		t.Fatalf("lost the new default selection: %q, %v", st.editEffort, sh.tt.Texts())
+	sh.frames(1) // The answer cannot be applied until the next frame.
+	if !st.saves.sending || st.saves.sent.effort != "high" {
+		t.Fatal("the choice was not sent immediately")
 	}
-	sh.click(t, "Save profile")
-	sh.until(t, "the clear", func() bool { return !st.busy })
+	st.editEffort = "" // Back to the old value, without leaving the editor.
+	sh.until(t, "the first save", func() bool { return st.base.effort == "high" })
+	if st.editEffort != "" || !st.saves.sending || st.saves.sent.effort != "" {
+		t.Fatalf("lost the new default selection: %q, save = %+v", st.editEffort, st.saves)
+	}
+	sh.until(t, "the clear", func() bool { return !st.saves.sending && st.base.effort == "" })
+	s.checkProfilePut(t, 2, map[string]any{"reasoningEffort": nil})
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if got, ok := s.puts[1]["reasoningEffort"]; !ok || got != nil {
-		t.Fatalf("second PUT = %v, want reasoningEffort: null", s.puts[1])
+	if !maps.Equal(s.puts[0], map[string]any{"reasoningEffort": "high"}) || botEditOf(sh.a.botByID("writer")).effort != "" {
+		t.Fatalf("unexpected effort saves: %v", s.puts)
+	}
+}
+
+func TestBotEffortAndSlugAutosave(t *testing.T) {
+	s, sh, st := newSlowBots(t)
+	for i, tc := range []struct {
+		slug, effort string
+		patch        map[string]any
+	}{
+		{"scribe", "high", map[string]any{"slug": "scribe", "reasoningEffort": "high"}},
+		{"editor", "high", map[string]any{"slug": "editor"}},
+		{"editor", "off", map[string]any{"reasoningEffort": "off"}},
+		{"writer", "", map[string]any{"slug": "writer", "reasoningEffort": nil}},
+	} {
+		st.editSlug, st.editEffort = tc.slug, tc.effort
+		sh.frames(1)
+		if _, typed := tc.patch["slug"]; typed == st.saves.sending {
+			t.Fatalf("wrong autosave delay for %v", tc.patch)
+		}
+		sh.until(t, "the profile autosave", func() bool {
+			return !st.saves.sending && st.base.slug == tc.slug && st.base.effort == tc.effort && !sh.a.bots.loading && !sh.a.bots.dirty
+		})
+		s.checkProfilePut(t, i+1, tc.patch)
+		if got := botEditOf(sh.a.botByID("writer")); got != st.base || st.edit() != st.base {
+			t.Fatalf("editor = %+v, base = %+v, list = %+v", st.edit(), st.base, got)
+		}
 	}
 }

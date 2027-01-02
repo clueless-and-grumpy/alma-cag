@@ -18,25 +18,24 @@ import (
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
-// w5Change records what a finished Write or Edit changed. The hashline
-// Edit carries no old text: its file is listed without counts.
+// w5Change records what a finished Write or Edit changed.
 func (d *msgDerived) w5Change(pt *api.Part, path string) {
 	name := msgToolName(pt)
 	if name == "Edit" {
-		if _, o, n, _, ok := w6EditStrings(pt, name); ok {
-			d.changed.diff(path, o, n)
+		if _, ch, ok := w6EditChange(pt, name); ok && !ch.at.missed {
+			d.changed.change(path, ch)
 			return
 		}
 	}
 	if diffs := toolACPDiffs(pt.Output); len(diffs) > 0 {
 		for _, df := range diffs {
-			d.changed.diff(path, df.OldText, df.NewText)
+			d.changed.change(path, w6ACPChange(df.OldText, df.NewText))
 		}
 		return
 	}
 	if name == "Write" {
-		if _, _, n, _, ok := w6EditStrings(pt, name); ok {
-			d.changed.write(path, n)
+		if _, ch, ok := w6EditChange(pt, name); ok {
+			d.changed.write(path, ch.new)
 			return
 		}
 	}
@@ -74,7 +73,8 @@ func w5ResIsDoc(path string) bool {
 }
 
 // w5ChangedFiles is the listed files with what the reply changed in each,
-// the calls that named one file two ways (absolute, relative) together.
+// the calls that named one file two ways (absolute, relative) together. The
+// counts are those of the diff shown, where the calls' places are known.
 func w5ChangedFiles(list []msgResource, changes []hdcChangedFile, ws string) []hdcChangedFile {
 	out := make([]hdcChangedFile, len(list))
 	at := make(map[string]int, len(list))
@@ -99,6 +99,12 @@ func w5ChangedFiles(list []msgResource, changes []hdcChangedFile, ws string) []h
 			f.changes = append(f.changes[:len(f.changes):len(f.changes)], ch.changes...)
 		}
 	}
+	for i := range out {
+		f := &out[i]
+		if n, ok := diffCounts(f.changes); ok && len(f.changes) > 0 {
+			f.add, f.del, f.line = n.add, n.del, n.line
+		}
+	}
 	return out
 }
 
@@ -119,16 +125,13 @@ func (a *App) w5ChangedList(c *ui.Context, p *theme.Palette, id string, files []
 	}
 	replyList(c.Key("w5changed")).Children(func() {
 		label := msgPlural("chat.endResource.filesChanged", "{{count}} file changed", "{{count}} files changed", len(files))
-		h := ui.ButtonBase(c.Key("head")).AlignSelf(ui.Start).MaxWidthPercent(100).MinWidth(0).Height(replyRowH).Padding(0, replyRowOut).Gap(6.5).Radius(radiusMd).AlignItems(ui.Center).Justify(ui.Start).
+		h := ui.ButtonBase(c.Key("head")).AlignSelf(ui.Start).MaxWidthPercent(100).MinWidth(0).Height(replyRowH).Gap(6.5).Radius(radiusMd).AlignItems(ui.Center).Justify(ui.Start).
 			Label(label).Expanded(!folded)
-		if h.Hovered() {
-			h.Background(rowHover(p))
-		}
 		if h.Clicked() {
 			flip(&a.hdcChangedShown, key)
 		}
 		h.Children(func() {
-			w5ChangedChevron(c, p, !folded)
+			w5ChangedChevron(c, p, h, !folded)
 			ui.Text(c, label).FontSize(13.5).LineHeight(replyLineH / 13.5).FontWeight(500).TextColor(p.Foreground).SingleLine().Shrink(1).MinWidth(0)
 			add, del := hdcChangedTotals(files)
 			ui.Row(c).Gap(4.875).Shrink(0).Children(func() { hdcDiffStat(c, p, add, del) })
@@ -146,16 +149,13 @@ func (a *App) w5ChangedList(c *ui.Context, p *theme.Palette, id string, files []
 					if whole {
 						return
 					}
-					more := ui.ButtonBase(c.Key("more")).AlignSelf(ui.Start).Height(28).Padding(0, replyRowOut).Radius(radiusMd).AlignItems(ui.Center).Justify(ui.Start)
-					if more.Hovered() {
-						more.Background(rowHover(p))
-					}
+					more := ui.ButtonBase(c.Key("more")).AlignSelf(ui.Start).Height(28).Radius(radiusMd).AlignItems(ui.Center).Justify(ui.Start)
 					if more.Clicked() {
 						flip(&a.hdcChangedAll, key)
 					}
 					text := i18n.T("herdr.chat.moreFiles", "{{count}} more", "count", strconv.Itoa(len(files)-len(shown)))
 					more.Label(text).Children(func() {
-						ui.Text(c, text).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground).Margin(0, 0, 0, 17.875)
+						ui.Text(c, text).FontSize(textXs).LineHeight(lhXs).TextColor(w5ChangedFg(p, more)).Margin(0, 0, 0, w5ChangedNameIn)
 					})
 				})
 			})
@@ -163,8 +163,27 @@ func (a *App) w5ChangedList(c *ui.Context, p *theme.Palette, id string, files []
 	})
 }
 
-func w5ChangedChevron(c *ui.Context, p *theme.Palette, open bool) {
-	foldTurn(c, ui.Icon(c, luChevronRight).Size(11.375, 11.375).TextColor(p.MutedForeground).Shrink(0), open, 0, 90)
+const (
+	w5ChangedArrow = 11.375 // a row's fold arrow
+	// The glyph has this much air left of its stroke; without it the arrows
+	// stand in from the text and the diffs' boxes.
+	w5ChangedArrowIn = w5ChangedArrow * 5 / 24
+	w5ChangedNameIn  = w5ChangedArrow - w5ChangedArrowIn + 6.5 // where names start
+)
+
+// w5ChangedFg is what answers the pointer on a row of the list: muted until it
+// is there. Nothing is filled, as in reply_rows.go: a row stands right over
+// the box of its diff, whose edge is the text's.
+func w5ChangedFg(p *theme.Palette, row ui.Element) ui.Color {
+	fg := p.MutedForeground
+	if row.Hovered() {
+		fg = p.Foreground
+	}
+	return fadeColor(row, "fg", fg, hoverDuration)
+}
+
+func w5ChangedChevron(c *ui.Context, p *theme.Palette, row ui.Element, open bool) {
+	foldTurn(c, ui.Icon(c, luChevronRight).Size(w5ChangedArrow, w5ChangedArrow).Margin(0, 0, 0, -w5ChangedArrowIn).TextColor(w5ChangedFg(p, row)).Shrink(0), open, 0, 90)
 }
 
 // w5ChangedRow is one file: a click shows its diff under it, the arrow
@@ -184,13 +203,10 @@ func (a *App) w5ChangedRow(c *ui.Context, p *theme.Palette, key string, f *hdcCh
 	diffs := len(f.changes) > 0
 	open := diffs && a.hdcChangedFlip[fkey]
 	ui.Column(c.Key(fkey)).FillWidth().Children(func() {
-		row := ui.Row(c.Key("row")).AlignSelf(ui.Start).MaxWidthPercent(100).MinWidth(0).Height(28).Padding(0, 6.5, 0, 0).Radius(radiusMd).AlignItems(ui.Center)
-		if row.Hovered() {
-			row.Background(rowHover(p))
-		}
+		row := ui.Row(c.Key("row")).AlignSelf(ui.Start).MaxWidthPercent(100).MinWidth(0).Height(28).AlignItems(ui.Center)
 		row.ContextMenu(act.menu)
 		row.Children(func() {
-			t := ui.ButtonBase(c.Key("toggle")).Shrink(1).MinWidth(0).FillHeight().Padding(0, 0, 0, replyRowOut).Gap(6.5).AlignItems(ui.Center).Justify(ui.Start).
+			t := ui.ButtonBase(c.Key("toggle")).Shrink(1).MinWidth(0).FillHeight().Gap(6.5).Radius(radiusMd).AlignItems(ui.Center).Justify(ui.Start).
 				Label(name).Description(dir).Tooltip(f.path)
 			if t.Clicked() {
 				if diffs {
@@ -204,9 +220,9 @@ func (a *App) w5ChangedRow(c *ui.Context, p *theme.Palette, key string, f *hdcCh
 			}
 			t.Children(func() {
 				if diffs {
-					w5ChangedChevron(c, p, open)
+					w5ChangedChevron(c, p, t, open)
 				} else {
-					ui.Box(c).Size(11.375, 11.375).Shrink(0)
+					ui.Box(c).Size(w5ChangedArrow-w5ChangedArrowIn, w5ChangedArrow).Shrink(0)
 				}
 				ui.Image(c, msgFileIcon(msgFileKind(f.path))).Size(14, 14).Shrink(0)
 				ui.Row(c).Shrink(1).MinWidth(0).Gap(6.5).AlignItems(ui.Baseline).Children(func() {
@@ -230,10 +246,8 @@ func (a *App) w5ChangedRow(c *ui.Context, p *theme.Palette, key string, f *hdcCh
 			}
 		})
 		foldBody(c, "diffs", open, foldOpts{}, func(in ui.Element, _ bool) {
-			in.Gap(6.5).Padding(1.625, replyRowOut, 6.5, replyRowOut).Children(func() {
-				for j, ch := range f.changes {
-					a.w6DiffView(c, p, fkey+"#"+strconv.Itoa(j), ch.old, ch.new, f.path, 1, true)
-				}
+			in.Gap(6.5).Padding(1.625, 0, 6.5, 0).Children(func() {
+				a.w6DiffChanges(c, p, fkey, f.changes, w6DiffOpts{path: f.path, bare: true, done: true, rows: diffListRows})
 			})
 		})
 	})

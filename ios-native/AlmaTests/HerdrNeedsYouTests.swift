@@ -103,7 +103,7 @@ final class HerdrNeedsYouTests: XCTestCase {
         XCTAssertTrue(can("t1", [pane("a", "t1", "idle")]))
         XCTAssertTrue(can("t1", [pane("a", "t1", "done")]))
         XCTAssertFalse(can("t1", [pane("a", "t1", "working")]))
-        XCTAssertFalse(can("t1", [pane("a", "t1", "blocked")]))
+        XCTAssertTrue(can("t1", [pane("a", "t1", "blocked")]), "its question is read and let be")
         XCTAssertFalse(can("t1", [pane("a", "t1", "idle"), pane("b", "t1", "working")]), "another agent of the tab works")
         XCTAssertFalse(can("t1", [pane("a", "t1", "idle"), pane("b", "t2", "working")], under: ["t2": "t1"]), "one listed under it works")
         XCTAssertFalse(can("t2", [pane("a", "t1", "idle"), pane("b", "t2", "idle")], under: ["t2": "t1"]), "it goes with its lead")
@@ -212,5 +212,21 @@ final class HerdrNeedsYouTests: XCTestCase {
         XCTAssertTrue(AgentPickerState.supportsMidChatSwitch("codex"))
         XCTAssertTrue(AgentPickerState.supportsMidChatSwitch("grok"))
         XCTAssertTrue(AgentPickerState.supportsMidChatSwitch("codebuddy"))
+        XCTAssertFalse(AgentPickerState.supportsMidChatSwitch("dim"))
+    }
+
+    /// GitHub: #1802: the chat's folder was taken away, and the chat says so
+    /// until the line is closed; another folder gone shows it again.
+    func testAChatWhoseFolderIsGone() {
+        let gone = HerdrSnapshot(Self.snapshot([.object(["pane_id": "g1", "tab_id": "t1", "workspace_id": "w1", "agent": "omp",
+                                                        "agent_status": "idle", "cwd": "/Users/me/wt/alma-fix",
+                                                        "folder_gone": "/Users/me/wt/alma-fix"])])["snapshot"]!).pane("g1")!
+        XCTAssertTrue(FolderGoneStrip.shows(gone, closed: nil))
+        XCTAssertFalse(FolderGoneStrip.shows(gone, closed: "/Users/me/wt/alma-fix"))
+        XCTAssertTrue(FolderGoneStrip.shows(gone, closed: "/Users/me/wt/other"))
+        XCTAssertEqual(FolderGoneStrip.name("/Users/me/wt/alma-fix/"), "alma-fix")
+        XCTAssertEqual(FolderGoneStrip.name("D:\\wt\\alma-fix"), "alma-fix")
+        let there = HerdrSnapshot(Self.snapshot([Self.asking])["snapshot"]!).pane("a")!
+        XCTAssertFalse(FolderGoneStrip.shows(there, closed: nil))
     }
 }

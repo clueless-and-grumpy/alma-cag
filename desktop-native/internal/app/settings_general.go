@@ -23,6 +23,7 @@ import (
 var translateTargets = []selOpt{
 	{"zh-CN", "简体中文"}, {"zh-TW", "繁體中文"}, {"en", "English"}, {"ja", "日本語"},
 	{"ko", "한국어"}, {"fr", "Français"}, {"de", "Deutsch"}, {"es", "Español"},
+	{"ru", "Русский"}, {"vi", "Tiếng Việt"}, {"tr", "Türkçe"},
 }
 
 // uiLanguageSystem is the Language row's value for following the system
@@ -69,7 +70,9 @@ func (a *App) uiLanguageValue() string {
 var generalAdvancedAnchors = map[string]bool{
 	"settings-general-translate-to":       true,
 	"settings-general-app-icon":           true,
+	persLaunchAnchor:                      true,
 	ibxUnreadAnchor:                       true,
+	ibxDailyAnchor:                        true,
 	"settings-general-windows-shell":      true,
 	"settings-general-start-minimized":    true,
 	"settings-general-hide-dock-icon":     true,
@@ -181,7 +184,9 @@ func (a *App) settingsGeneral(c *ui.Context, p *theme.Palette) {
 						s.set("general.translateTo", v)
 					}
 				}}))
-			a.ibxUnreadRow(c, p) // ibx_open.go (X: @Hikamous_desu)
+			a.persLaunchRow(c, p) // pers_topic.go
+			a.ibxUnreadRow(c, p)  // ibx_open.go (X: @Hikamous_desu)
+			a.ibxDailyRow(c, p)   // ibx_daily.go
 			a.generalAppIconRow(c, p)
 			if runtime.GOOS == "windows" { // the Bash tool's shell
 				shells := []selOpt{
@@ -382,11 +387,7 @@ func (a *App) generalCodingAgent(c *ui.Context, p *theme.Palette) {
 		cur, _ := a.edFavorite()
 		if v, ok := s.rowSelect(c, p, "editor", cur, edOptions()); ok {
 			if v == edChoose {
-				win := s.win
-				if win == nil {
-					win = a.win
-				}
-				a.edPick(win, nil)
+				a.edPick(a.settingsParent(), nil)
 				return
 			}
 			artPrefSet(edPref, v)
@@ -505,6 +506,9 @@ type modelPick struct {
 	// popover's when its trigger is only a button.
 	pick  func(api.Model)
 	width float32
+	// none is the first row's words when pick may also take no model: it
+	// gets the zero one. Shown while there is a model to let go of.
+	none string
 }
 
 type pickRow struct {
@@ -743,8 +747,11 @@ func (a *App) modelPopover(c *ui.Context, p *theme.Palette, st *modelPick, trig 
 			path = st.path
 		}
 		if st.pick != nil {
-			if r.model != nil {
+			switch {
+			case r.model != nil:
 				st.pick(*r.model)
+			case st.none != "":
+				st.pick(api.Model{})
 			}
 		} else if r.useNone {
 			a.clearModel(path) // settings_reset.go
@@ -838,7 +845,7 @@ func (a *App) modelPopover(c *ui.Context, p *theme.Palette, st *modelPick, trig 
 					}
 					r.cut.row(c, fmt.Sprint("fold", i), func() {
 						hi := idx == st.hi
-						wrap := ui.ButtonBase(c.Key(fmt.Sprint("r", i))).Height(36).Padding(sgRule, 0).Label(rowLabel(r))
+						wrap := ui.ButtonBase(c.Key(fmt.Sprint("r", i))).Height(36).Padding(sgRule, 0).Label(st.rowLabel(r))
 						if r.useNone {
 							wrap.BorderWidth(0, 0, sgRule, 0).BorderColor(p.Border.Alpha(0.4))
 						}
@@ -860,6 +867,8 @@ func (a *App) modelPopover(c *ui.Context, p *theme.Palette, st *modelPick, trig 
 								if r.useNone {
 									icon, l := siKbRotateCcw, T("settings.toolModel.useDefault", "Use default tool model")
 									switch {
+									case st.none != "":
+										l = st.none
 									case vision:
 										icon, l = siX, T("settings.visionModel.disable", "None")
 									case st.path == "": // the tool model itself: Alma picks one
@@ -912,9 +921,12 @@ func (a *App) pickHeader(c *ui.Context, p *theme.Palette, st *modelPick, r pickR
 	return b
 }
 
-func rowLabel(r pickRow) string {
-	if r.model != nil {
+func (st *modelPick) rowLabel(r pickRow) string {
+	switch {
+	case r.model != nil:
 		return r.model.ID
+	case st.none != "":
+		return st.none
 	}
 	return "none"
 }

@@ -87,13 +87,15 @@ func hdsSpin(ic ui.Element) ui.Element {
 }
 
 // hdsRouteOf splits an /agents route: its host, its pane, whether it is
-// a computer's screen.
+// a computer's screen (which one's: hdsScreenOf, as it can be a machine's
+// of the host's mesh).
 func hdsRouteOf(route string) (host, pane string, screen bool) {
 	h, p, ok := herdr.AgentsRoute(route)
 	if !ok {
 		return "", "", false
 	}
 	if p == "screen" {
+		h, _ = hdFarSplit(h)
 		return h, "", true
 	}
 	return h, p, false
@@ -118,6 +120,7 @@ func (a *App) hdsFail(key, fallback string, err error) {
 func (a *App) hdsSidebar(c *ui.Context, p *theme.Palette, op float32) {
 	collapsed := !a.sidebarShown
 	sel := a.hdsSelected()
+	here := a.hdsHere(sel) // what the list shows of it
 	card := ui.Column(c.Key("hdsCard")).Absolute().Left(sidebarMargin).Top(sidebarMargin).Bottom(sidebarMargin).Width(a.sb.width).
 		Background(p.Card).Border(1, p.CardEdge).Radius(n1WindowCardRadius()). // concentric with the window on every macOS (was 26-sidebarMargin)
 		Clip()
@@ -137,14 +140,17 @@ func (a *App) hdsSidebar(c *ui.Context, p *theme.Palette, op float32) {
 			a.hdsToggle(c, p, 0) // the sides, with the filter icon at their end
 		}
 		if sel.Reg != nil && !screenSide && a.hdsTabsOn() {
-			a.hdsHeader(c, p, sel) // the one workspace picked (hds_filter.go)
+			a.hdsHeader(c, p, here) // the one workspace picked (hds_filter.go)
 		}
 		if sel.Reg != nil && screenSide {
 			a.hdsScreenNav(c, p, sel) // Remote Desktop's own side: the computers
 		} else if sel.Reg != nil {
-			a.hdsNav(c, p, sel)
+			a.hdsNav(c, p, here)
 		}
 		if !collapsed {
+			if !screenSide {
+				a.hdsPickBar(c, p) // hds_select.go
+			}
 			a.hdsSettingsFooter(c, p, sel)
 		}
 		a.sbResizeHandle(c, p)
@@ -178,8 +184,10 @@ func (a *App) hdsSettingsFooter(c *ui.Context, p *theme.Palette, sel hdsSel) {
 	if sel.Reg == nil {
 		ui.Box(c).Grow(1)
 	}
+	if a.qq2006HerdrFoot(c, p, sel) { // qq2006_panel.go
+		return
+	}
 	row := ui.Row(c.Key("hds-foot")).Shrink(0).Padding(6.5, 8, 6.5, 6.5).Gap(footGap).AlignItems(ui.Center)
-	qq2006FooterSkin(row)
 	row.Children(func() {
 		if footIcon(c, p, "hds-settings", siSettings, i18n.T("settings.title", "Settings"), a.settingsOpen, nil).Clicked() {
 			if k := a.settingsApp(); k != a {
@@ -210,7 +218,9 @@ func (a *App) hdsSettingsFooter(c *ui.Context, p *theme.Palette, sel hdsSel) {
 		}
 		host := a.hdsFootHost(sel)
 		taken += footGap
-		a.footHostYield(c, &host, q, w-taken)
+		if !host.off {
+			a.footHostYield(c, &host, q, w-taken)
+		}
 		a.quotaMarks(c, p, q, w, taken+host.width(c))
 		a.footComputer(c, p, host)
 	})
@@ -328,22 +338,13 @@ func (a *App) remoteDesktopKey(c *ui.Context, host *herdr.Host, store *herdr.Sto
 func (a *App) hdsScreenNav(c *ui.Context, p *theme.Palette, sel hdsSel) {
 	route := a.cvRoute()
 	ui.Column(c.Key("hds-screens")).Grow(1).MinHeight(0).Padding(4, 8.125, 8, 8.125).Gap(1).Children(func() {
-		for i := range sel.Hosts.Hosts {
-			h := sel.Hosts.Hosts[i]
-			on := route == herdr.ScreenRoute(h.ID)
-			if !on && a.hdsNoDisplay(h.ID) {
-				continue // a server: nothing to see there
+		row := func(id, name string, online bool) {
+			on := route == herdr.ScreenRoute(id)
+			if !on && a.hdsNoDisplay(id) {
+				return // a server: nothing to see there
 			}
-			online := true
-			if h.Remote {
-				online = false
-				if st := sel.Reg.Running(h.ID); st != nil {
-					s := st.State()
-					online = s.Connected && s.Live
-				}
-			}
-			b := ui.ButtonBase(c.Key("hds-screen-"+h.ID)).Height(30).Gap(8).Radius(8).Padding(0, 8).AlignItems(ui.Center).
-				Label(hdsHostName(&h))
+			b := ui.ButtonBase(c.Key("hds-screen-"+id)).Height(30).Gap(8).Radius(8).Padding(0, 8).AlignItems(ui.Center).
+				Label(name)
 			if on {
 				b.Background(p.Foreground.Alpha(0.06))
 			} else if b.Hovered() {
@@ -356,18 +357,34 @@ func (a *App) hdsScreenNav(c *ui.Context, p *theme.Palette, sel hdsSel) {
 			}
 			b.Children(func() {
 				ui.Icon(c, hdsIMonitor).Size(15, 15).Shrink(0).TextColor(fg.Alpha(0.75))
-				ui.Text(c, hdsHostName(&h)).FontSize(13).LineHeight(18.0 / 13).TextColor(fg).
+				ui.Text(c, name).FontSize(13).LineHeight(18.0 / 13).TextColor(fg).
 					MinWidth(0).Shrink(1).MaxLines(1).Ellipsis("…")
 				ui.Box(c).Grow(1)
-				if a.hds.screenOff != h.ID && a.hdtScreenOpen(h.ID) {
+				if a.hds.screenOff != id && a.hdtScreenOpen(id) {
 					ui.Box(c).Size(6, 6).Radius(999).Shrink(0).Background(p.Foreground.Alpha(0.5))
-				} else if h.Remote && !online {
+				} else if !online {
 					ui.Text(c, i18n.T("herdr.remoteScreen.offline", "Away")).FontSize(11.5).TextColor(p.MutedForeground).Shrink(0)
 				}
 			})
 			if b.Clicked() && !on {
 				a.hds.screenOff = ""
-				a.navigate(herdr.ScreenRoute(h.ID))
+				a.navigate(herdr.ScreenRoute(id))
+			}
+		}
+		for i := range sel.Hosts.Hosts {
+			h := sel.Hosts.Hosts[i]
+			online := true
+			if h.Remote {
+				online = false
+				if st := sel.Reg.Running(h.ID); st != nil {
+					s := st.State()
+					online = s.Connected && s.Live
+				}
+			}
+			row(h.ID, hdsHostName(&h), online)
+			for _, id := range a.hdFarScreens(h.ID) {
+				_, machine := hdFarSplit(id)
+				row(id, machine, online)
 			}
 		}
 	})
@@ -451,13 +468,24 @@ func hdsPopSep(c *ui.Context, p *theme.Palette) {
 
 func (a *App) hdsNewTabMenu(c *ui.Context, p *theme.Palette, anchor ui.Element, sel hdsSel, end bool) {
 	s := &a.hds
+	w := float32(195)
+	if a.hdsAllHostsOn(sel) { // it names the computer too (hds_newtab_host.go)
+		w = 230
+		if on := a.hdsOnHost(sel, s.newTabHost); on.Store != nil && on.State.HerdrOnline {
+			sel = on
+		}
+	}
 	snap := sel.State.Snapshot
-	hdsPopover(c, p, anchor, &s.newTabMenu, &s.newTabPres, 195, end, func() {
+	hdsPopover(c, p, anchor, &s.newTabMenu, &s.newTabPres, w, end, func() {
 		if len(snap.Workspaces) == 0 {
+			if name := a.hdsNewIn(sel, nil); name != "" {
+				hdsNewTabHead(c, p, hdsWsLook{}, name, "")
+			}
 			if hdsPopItem(c, p, "newws", hdsIPlus, i18n.T("herdr.newWorkspace.menu", "New workspace…"), p.Foreground, false).Clicked() && s.newTabMenu {
 				s.newTabMenu = false
 				a.hdsOpenNewWorkspace(sel)
 			}
+			a.hdsNewTabHosts(c, p, sel)
 			return
 		}
 		ws := *a.hdsNewTabWs(sel)
@@ -472,7 +500,11 @@ func (a *App) hdsNewTabMenu(c *ui.Context, p *theme.Palette, anchor ui.Element, 
 			s.newTabAsked = key
 			sel.Store.RefreshAgentsIn(ws.ID)
 		}
-		hdsNewTabHead(c, p, a.hdsWsLookOf(sel, ws.ID), hdsWsTitle(snap, sel.Host, &ws))
+		on := ""
+		if a.hdsAllHostsOn(sel) {
+			on = hdsHostName(sel.Host)
+		}
+		hdsNewTabHead(c, p, a.hdsWsLookOf(sel, ws.ID), hdsWsTitle(snap, sel.Host, &ws), on)
 		// A plain shell first: a tab needn't start an agent.
 		defKind, hasDef := a.hdsDefaultAgent()
 		kinds := append([]herdr.AgentKindInfo{{Kind: "", Title: i18n.T("herdr.newTab.terminal", "Terminal")}}, herdr.InstalledKinds(sel.State.Installed)...)
@@ -550,6 +582,7 @@ func (a *App) hdsNewTabMenu(c *ui.Context, p *theme.Palette, anchor ui.Element, 
 			s.newTabMenu = false
 			a.hdsOpenNewWorkspace(sel)
 		}
+		a.hdsNewTabHosts(c, p, sel)
 	})
 }
 
@@ -651,14 +684,22 @@ func (a *App) hdsNav(c *ui.Context, p *theme.Palette, sel hdsSel) {
 	s.barIn, s.nyIn, s.scrub.on = false, false, false
 	s.trayBlocked, s.trayDone = 0, 0
 	// The list, with the queue pill and the scrubber over it (hds_scrub.go).
-	ui.Box(c.Key("hds-nav-wrap")).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		nav := ui.Scroll(c.Key("hds-nav")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Label(i18n.T("herdr.sidebar.agentsOn", "Agents on {{name}}", "name", hdsHostName(sel.Host)))
+	wrap := ui.Box(c.Key("hds-nav-wrap")).Grow(1).MinHeight(0)
+	edge, inPad, inEnd := float32(0), float32(8), float32(10)
+	if qq2006On() { // the friends stand in a sunken white well, edge to edge
+		qq2006BevelWell(wrap.AlignSelf(ui.Stretch).Margin(2, 4, 4, 4), w3Re(qqC.listBg))
+		edge, inPad, inEnd = 1, 0, 4
+	} else {
+		wrap.FillWidth()
+	}
+	wrap.Children(func() {
+		nav := ui.Scroll(c.Key("hds-nav")).Absolute().Left(edge).Top(edge).Right(edge).Bottom(edge).Label(i18n.T("herdr.sidebar.agentsOn", "Agents on {{name}}", "name", hdsHostName(sel.Host)))
 		if sel.Store != nil && !sel.State.Live {
 			nav.Opacity(.6)
 		}
 		nav.TrackScroll(&s.navScroll)
 		nav.Children(func() {
-			in := ui.Column(c.Key("hds-nav-in")).FillWidth().Padding(0, 8, 10, 8)
+			in := ui.Column(c.Key("hds-nav-in")).FillWidth().Padding(0, inPad, inEnd, inPad)
 			a.hdsCullBegin(c, in)
 			in.Children(func() {
 				if a.hdsAllHostsOn(sel) {
@@ -809,7 +850,7 @@ func (a *App) hdsList(c *ui.Context, p *theme.Palette, sel hdsSel) {
 	act := sel.Activity.State()
 	list := a.hdsConversations(sel, &act, pid) // a swarm's workers Under its coordinator
 	// A chat moved into Herdr Core stays open (hds_migrate.go).
-	a.hdsFollowMove(sel)
+	a.hdsFollowMove(sel.whole())
 	activeTab := ""
 	if pane := snap.FindPane(hdsActivePane(sel, a.cvRoute())); pane != nil {
 		activeTab = herdr.ConversationRowID(snap, pane.ID)
@@ -1001,6 +1042,8 @@ func (a *App) hdsSpaces(c *ui.Context, p *theme.Palette, sel hdsSel, project *he
 			} else {
 				var head ui.Element
 				switch {
+				case qq2006On():
+					head = qq2006GroupHead(c, "wshead:"+ws.ID, title, wsPinned, nested, len(items))
 				case w3On():
 					head = ui.Row(c.Key("wshead:"+ws.ID)).Shrink(0).Gap(4).Padding(top, 8, 5, 8).AlignItems(ui.Center).Children(func() {
 						if wsPinned {
@@ -1039,7 +1082,7 @@ func (a *App) hdsSpaces(c *ui.Context, p *theme.Palette, sel hdsSel, project *he
 				a.hdsWsMenu(sel, head, &ws)
 			}
 			var tabIDs []string
-			for _, t := range snap.SpaceTabs(ws) {
+			for _, t := range sel.whole().State.Snapshot.SpaceTabs(ws) { // a drop counts them all
 				tabIDs = append(tabIDs, t.ID)
 			}
 			a.hdsSpaceRows(c, p, sel, ws, items, tabIDs, false, activeTab, now) // its heading names it
@@ -1069,13 +1112,10 @@ func (a *App) hdsWorkspaceBar(c *ui.Context, p *theme.Palette, sel hdsSel, selec
 	s := &a.hds
 	snap := sel.State.Snapshot
 	nowMs := c.Now().UnixMilli()
-	var laterMap map[string]int64
-	if sel.Host != nil {
-		laterMap = a.hdsLaterTabs(sel.Host.ID)
-	}
+	away := a.hdsPutAway(sel, nowMs)
 	waiting := map[string]bool{}
 	for _, pn := range snap.Panes {
-		if pn.Agent != "" && pn.AgentStatus == herdr.StatusBlocked && !pn.IsSnoozed(nowMs) && laterMap[pn.TabID] <= nowMs {
+		if pn.Agent != "" && pn.AgentStatus == herdr.StatusBlocked && !pn.IsSnoozed(nowMs) && !away(pn.TabID) {
 			if w := snap.SpaceOf(pn.WorkspaceID); w != nil {
 				waiting[w.ID] = true
 			}
@@ -1093,7 +1133,7 @@ func (a *App) hdsWorkspaceBar(c *ui.Context, p *theme.Palette, sel hdsSel, selec
 			break
 		}
 	}
-	bar := ui.Row(c.Key("hds-chips")).Shrink(0).Wrap().Gap(w3Num(2, 6)).Padding(2, 0)
+	bar := ui.Row(c.Key("hds-chips")).Shrink(0).Wrap().Gap(w3Num(2, 6)).Padding(qq2006Num(2, 5), qq2006Num(0, 6))
 	if r := bar.LayoutBounds(); r.H > 0 { // last frame's; laid out once, it is where the header looks
 		s.barBottom, s.barIn = r.Y+r.H, true
 	}
@@ -1271,7 +1311,7 @@ func (a *App) hdsNeedsYou(c *ui.Context, p *theme.Palette, sel hdsSel, needs []h
 	// 0 to auto): a fold inside is Reveal's alone. Animating every size
 	// change made it chase Reveal's spring and still be settling, a few
 	// DIPs too tall, long after (the drag shot sat ~5 DIPs low).
-	ny := ui.Column(c.Key("needs-you")).Shrink(0).Clip().Padding(w3Num(10, 7), 0, 0, 0).Margin(0, 0, 2, 0).
+	ny := ui.Column(c.Key("needs-you")).Shrink(0).Clip().Padding(qq2006Num(w3Num(10, 7), 0), 0, 0, 0).Margin(0, 0, qq2006Num(2, 0), 0).
 		Transition(ui.ElementTransition{Animation: &hdsSpring, Colors: true, Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{}})
 	if r := ny.LayoutBounds(); r.H > 0 { // last frame's: the queue pill stands in once scrolled past
 		s.nyBottom, s.nyIn = r.Y+r.H, true
@@ -1548,6 +1588,11 @@ func (a *App) hdsRow(c *ui.Context, p *theme.Palette, sel hdsSel, cv herdr.Conve
 
 func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv herdr.Conversation, space string, showProject, active, muted bool, now int64, fold *hdsRowFold, dim bool) ui.Element {
 	s := &a.hds
+	picking, pickKey := s.pick.on, hdsPickKey{} // hds_select.go
+	if sel.Host != nil {
+		pickKey = hdsPickKey{sel.Host.ID, cv.Pane.ID}
+	}
+	active = active && !picking
 	task := herdr.LatestTask(cv.Pane, cv.Title)
 	status := hdsRowStatus(cv)
 	if status != herdr.StatusBlocked && status != herdr.StatusWorking && sel.Host != nil && cv.Pane.Agent != "" && !cv.Pane.Sleeping && a.hdsLeadHasWorkingChild(sel.Host.ID, cv.Pane.ID) {
@@ -1555,9 +1600,23 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 	}
 	// Magpie's .nav-sub rows are one line: what the agent is on goes in
 	// the tooltip, and only a retro look keeps a second line.
+	// A friend in QQ 2006's list has two: its name, and its group
+	// (qq2006_buddy.go).
+	qq := qq2006On()
 	var tip []string
-	if task != "" && !w3On() {
+	if task != "" && (!w3On() || qq) {
 		tip = append(tip, task)
+		if !qq {
+			task = ""
+		}
+	}
+	friendSub := ""
+	if qq {
+		if friendSub = a.hdsWsLookOf(sel, cv.Tab.WorkspaceID).name; friendSub == "" {
+			if friendSub = space; friendSub == "" {
+				friendSub = task
+			}
+		}
 		task = ""
 	}
 	b := ui.ButtonBase(c.Key("btn")).FillWidth().Shrink(0).Gap(w3Num(9, 8)).Radius(mgRowRadius).Padding(0, 8).Label(cv.Title)
@@ -1571,8 +1630,10 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 	if splitID != "" {
 		partners, partnerColumn, inSplit = a.hdsSplitPartners(splitID)
 	}
-	twoLine := task != "" || inSplit
-	if twoLine {
+	twoLine := task != "" || inSplit || qq
+	if qq {
+		qq2006RowStyle(b, p, active, b.Hovered() && s.ctxMenu == nil, status)
+	} else if twoLine {
 		b.MinHeight(32).Padding(5, 8).AlignItems(ui.Start)
 	} else {
 		b.Height(w3Num(mgRowH, 32)).AlignItems(ui.Center)
@@ -1618,11 +1679,18 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 		}
 	case active:
 		fg = p.Foreground
+	case qq:
+		fg = p.Foreground
 	case hov && s.drag == nil:
 		b.Background(p.Foreground.Alpha(0.035))
 	}
 	retroActive := active && w3On()
 	fg = w3SideRow(c, b, active, fg) // w3_retro.go: the retro selection, as Alma's thread rows
+	// pageP is for what opens beside the row, on its own paper.
+	pageP := p
+	if retroActive {
+		p = w3SelPalette(p, fg)
+	}
 	b.Transition(colorFade(150 * time.Millisecond))
 	fg = fadeColor(b, fgKey{}, fg, 150*time.Millisecond)
 	sc := float32(1)
@@ -1640,7 +1708,7 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 	// an offscreen groupLayer per row and takes hdsWorking out of repaintParts,
 	// forcing a full-window repaint + N offscreen Metal passes every frame.
 	dimOp := float32(1)
-	if dim && !a.hds.deleting[cv.Pane.ID] {
+	if dim && !qq2006On() && !a.hds.deleting[cv.Pane.ID] {
 		target := float32(.55)
 		if active || b.Hovered() {
 			target = 1
@@ -1675,7 +1743,7 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 		if fold != nil && fold.onClick != nil && !fold.trailing {
 			cb := dimEl(ui.ButtonBase(c.Key("row-fold")).Size(13, 18).Radius(radiusSm).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Label(fold.tip).Tooltip(fold.tip))
 			if twoLine {
-				cb.Margin(2.5, 0, 0, 0)
+				cb.Margin(w3Num(2.5, qq2006Num(2.5, 6)), 0, 0, 0)
 			}
 			cb.Children(func() {
 				sz := w3Num(11, 12)
@@ -1688,7 +1756,11 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 			}
 		}
 		var m ui.Element
-		if fold == nil || !fold.hideMark {
+		if picking {
+			m = hdsPickTick(c, p, s.pick.at[pickKey], twoLine)
+		} else if qq && (fold == nil || !fold.hideMark) {
+			m = qq2006Face(c, "face", a.qq2006BuddyOf(cv.Pane.ID, cv.Pane.Cwd, cv.Title), agent, qq2006FaceSize, qq2006StatusInk(status), dimOp)
+		} else if fold == nil || !fold.hideMark {
 			if look, ok := a.hdsRowSpace(sel, cv, showProject); ok {
 				bright := active || cv.Unread || dim
 				on := ui.Color{}
@@ -1711,6 +1783,9 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 			var t, bell ui.Element
 			title := func() {
 				t = dimEl(a.hdsTitleFont(ui.Text(c, cv.Title), cv.Title).FontSize(textSm).LineHeight(lhSm).TextAlign(ui.Start).MaxLines(1).Ellipsis("…"))
+				if qq {
+					t.FontSize(12).LineHeight(16.0 / 12)
+				}
 			}
 			if muted {
 				ui.Row(c.Key("title-line")).Gap(4).AlignItems(ui.Center).MinWidth(0).Children(func() {
@@ -1746,12 +1821,39 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 				hdsSplitPartnerLine(c, p, partners, partnerColumn, dimOp)
 			}
 		})
+		if qq && !inSplit {
+			// Across the whole row, under whatever ends the first line.
+			in := float32(8)
+			if m != (ui.Element{}) {
+				in += qq2006FaceSize + 8
+				if picking { // the tick's 14 instead of the face
+					in += 14 - qq2006FaceSize
+				}
+			}
+			if fold != nil && fold.onClick != nil && !fold.trailing {
+				in += 13 + 8
+			}
+			ink := w3Re(qqC.sub)
+			if active {
+				ink = ui.Hex("#dceeff")
+			}
+			host := ""
+			if sel.Host != nil && (sel.Host.Remote || len(sel.Hosts.Hosts) > 1) {
+				host = hdsHostName(sel.Host)
+			}
+			ui.Box(c.Key("qq-sub-at")).Absolute().Left(in).Right(8).Top(qq2006RowPadY + 16).PassThrough().Children(func() {
+				qq2006RowSub(c, friendSub, host, ink, dimOp)
+			})
+		}
 		// On a two-line row the trailing marks sit on the title's line: a
 		// box its height, each mark centred in it (fixed top margins left
 		// the badge and the time ~2pt under the title).
 		line := func(el ui.Element) ui.Element {
 			if twoLine {
 				el.Height(textSm * lhSm)
+			}
+			if qq {
+				el.Height(16)
 			}
 			return el
 		}
@@ -1801,7 +1903,7 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 		if looked && a.hdsShowPermButton() && herdr.PaneCanSetPermission(cv.Pane) && sel.Host != nil {
 			accW = 0
 			dimEl(line(ui.Row(c.Key("perm-line")).Shrink(0).AlignItems(ui.Center))).Children(func() {
-				if a.hdsPermRowMark(c, p, sel, cv, lit) {
+				if a.hdsPermRowMark(c, p, pageP, sel, cv, lit) {
 					actClicked = true
 				}
 			})
@@ -1853,7 +1955,7 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 		case status == herdr.StatusBlocked, status == herdr.StatusWorking, status == herdr.StatusDone:
 			acc = string(status)
 		}
-		if (acc == "later" || isDone && acc == "time") && hov && !inSplit && s.drag == nil && sel.Host != nil {
+		if (acc == "later" || isDone && (acc == "time" || acc == string(herdr.StatusBlocked))) && hov && !inSplit && s.drag == nil && sel.Host != nil {
 			dimEl(line(ui.Row(c.Key("lt-acts")).Shrink(0).AlignItems(ui.Center).Justify(ui.End).MinWidth(accW))).Children(func() {
 				lbl := i18n.T("herdr.later.backToList", "Back to list")
 				ub := ui.ButtonBase(c.Key("lt-back")).Size(22, 22).Radius(radiusMd).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Label(lbl).Tooltip(lbl)
@@ -1905,6 +2007,16 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 			box.Opacity(boxOp)
 		}
 		box.Children(func() {
+			if qq && !cv.Pane.IsSnoozed(now) {
+				if tag := qq2006Tag(&cv, herdr.AgentStatus(acc)); tag != "" {
+					ink := qq2006StatusInk(herdr.AgentStatus(acc))
+					if active {
+						ink = ui.Hex("#ffe58f")
+					}
+					ui.Text(c, tag).FontSize(12).LineHeight(16.0 / 12).TextColor(ink).NoWrap()
+					return
+				}
+			}
 			switch acc {
 			case "jump":
 				ux3Badge(c, p, jump)
@@ -1946,7 +2058,7 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 					hdsOngoingMark(c, p, goal, loop) // hd_ongoing.go
 				} else if cv.Time != 0 {
 					// .nav-sub em: 11px --muted, tabular.
-					ui.Text(c, hdsShortTime(cv.Time, now)).FontSize(hdsSubFs()).LineHeight(1.5).FontFeatures("tnum").TextColor(hdsPick(p.MutedForeground, p.Foreground.Alpha(0.28))).NoWrap()
+					ui.Text(c, hdsShortTime(cv.Time, now)).FontSize(hdsSubFs()).LineHeight(1.5).FontFeatures("tnum").TextColor(qq2006RowInk(active, hdsPick(p.MutedForeground, p.Foreground.Alpha(0.28)))).NoWrap()
 				}
 			}
 		})
@@ -1954,7 +2066,7 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 	if sel.Host != nil {
 		a.hdsSplitDragRow(c, b, p, sel.Host.ID, cv, agent) // hdc_split_drag.go: drag it beside a chat
 	}
-	if b.Clicked() && !actClicked && time.Since(s.dragged) > 300*time.Millisecond && sel.Host != nil {
+	if b.Clicked() && !actClicked && time.Since(s.dragged) > 300*time.Millisecond && sel.Host != nil && !a.hdsPickClick(b, pickKey) {
 		if s.inMerge {
 			s.mergeStay = true // Alma's sidebar stays beside it (hds_merge.go)
 			a.sidebarShown = true
@@ -1979,6 +2091,7 @@ func (a *App) hdsTabCtxMenu(sel hdsSel, cv herdr.Conversation, fold *hdsRowFold,
 	}
 	if sel.Host != nil {
 		m.host = sel.Host.ID
+		m.pick = hdsPickKey{sel.Host.ID, cv.Pane.ID}
 		m.pinned = a.hdsIsPinned(sel.Host.ID, t.ID)
 		if cv.Pane.AgentStatus == herdr.StatusDone && !a.hdsIsOpenPane(sel.Host.ID, cv.Pane.ID) {
 			m.pane, m.unread = cv.Pane.ID, cv.Unread
@@ -1987,7 +2100,7 @@ func (a *App) hdsTabCtxMenu(sel hdsSel, cv herdr.Conversation, fold *hdsRowFold,
 			m.pr, m.prPane = &pr, &pane
 		}
 		if sel.State.CanArchive {
-			m.archive = hdsArchivablePane(sel.State.Snapshot, t.ID)
+			m.archive = a.hdsArchivable(sel, t.ID)
 			if cv.Pane.ID != "" {
 				pn := cv.Pane
 				m.del = &pn
@@ -2353,6 +2466,12 @@ func (a *App) hdsCtxMenuView(c *ui.Context, p *theme.Palette, sel hdsSel) {
 				if sbMenuItem(c, p, "move-tui", luTerminal, p.Foreground, i18n.T("herdr.menu.moveToTui", "Move to herdr TUI"), p.Foreground, nil).Clicked() && open {
 					s.ctxMenu = nil
 					a.hdsMoveToTui(sel, m.moveTui)
+				}
+			}
+			if m.pick.pane != "" && !s.pick.on {
+				if sbMenuItem(c, p, "pick", luSquareCheckBig, p.Foreground, i18n.T("sidebar.contextMenu.selectMode", "Select Mode"), p.Foreground, nil).Clicked() && open {
+					s.ctxMenu = nil
+					a.hdsPickEnter(m.pick)
 				}
 			}
 			if m.archive != "" && sel.Host != nil {

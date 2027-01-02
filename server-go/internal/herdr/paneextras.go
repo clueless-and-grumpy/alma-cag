@@ -65,6 +65,9 @@ type PaneExtras struct {
 	SessionTitle  func(paneID string, p *jsonx.Object, session any) string
 	LastActive    func(paneID string) (float64, bool)
 	RemoteAddress func(paneID string) string
+	// FolderGone is whether a folder of this computer is gone
+	// (folder_gone.go); nil doesn't look.
+	FolderGone func(dir string) bool
 	// PaneHealth reports abnormal states (usage limit, disconnected agent).
 	PaneHealth func(paneID string, p *jsonx.Object) (*UsageLimitInfo, *DisconnectedInfo)
 	// PaneAccountError reports non-transient account/auth errors (logged out, banned, billing).
@@ -72,6 +75,9 @@ type PaneExtras struct {
 	// AsleepScreen is PaneReaders.AsleepScreen: whether the pane's screen
 	// ends at Alma's sleep notice.
 	AsleepScreen func(paneID string) (info *DisconnectedInfo, asleep, known bool)
+	// QuitScreen is PaneReaders.QuitScreen: whether the screen still ends
+	// where the agent of that session quit.
+	QuitScreen func(paneID, session string) bool
 	// StaleBlocked reports when a "blocked" pane's screen is a bare shell prompt.
 	StaleBlocked func(paneID string, p *jsonx.Object) bool
 	// ObserveUsageLimit auto-arms a scheduled resume when a pane hits a usage limit.
@@ -84,6 +90,10 @@ type PaneExtras struct {
 	PermissionMode func(paneID string, p *jsonx.Object) string
 	// Account is the further login the pane's agent is on (accounts.go).
 	Account func(paneID string, p *jsonx.Object) (AgentAccount, bool)
+
+	// DimResolve is the session a Dim on this computer shows. It is asked
+	// for every pane, whatever runs in it, so it knows when a Dim started.
+	DimResolve func(paneID string, agent any, cwd, title string) string
 }
 
 func isCoreID(id string) bool { return strings.HasPrefix(id, CorePrefix) }
@@ -119,6 +129,9 @@ func (x *PaneExtras) Extras(id string, raw *jsonx.Object) *jsonx.Object {
 		if !known && x.PaneHealth != nil {
 			x.PaneHealth(id, raw) // reads the screen
 			_, asleep, known = x.AsleepScreen(id)
+		}
+		if known && !asleep && x.QuitScreen != nil {
+			asleep = x.QuitScreen(id, sessionKey(sleep.Get(id)))
 		}
 		if asleep || !known {
 			if ov := sleep.AsleepOverlay(id); ov != nil {
@@ -201,6 +214,10 @@ func (x *PaneExtras) Extras(id string, raw *jsonx.Object) *jsonx.Object {
 		} else if x.OpencodeSession != nil && (x.SharedFolderAgent == nil || !x.SharedFolderAgent(id, "opencode", f)) {
 			oc = x.OpencodeSession(f, ocSince)
 		}
+	}
+	dim := ""
+	if x.DimResolve != nil && !remote() && !jsonx.Truthy(value()) {
+		dim = x.DimResolve(id, agent, folder(), dimPaneTitle(pane))
 	}
 	if x.GrokSince != nil {
 		grokSince = x.GrokSince(id, agent)
@@ -332,7 +349,7 @@ func (x *PaneExtras) Extras(id string, raw *jsonx.Object) *jsonx.Object {
 		account, onAccount = x.Account(id, p)
 	}
 	if !onAccount && title == "" && !asks && !runs && !agyIdle && !staleBlocked && heldSession == nil && kind == "" && agy == "" && omp == nil && oc == "" && grok == "" && !hasTitleOverride && overlay == nil && !hasActive && machineID == "" && usageLimit == nil && disconnected == nil && accountError == nil && schedResume == nil && schedSend == nil && permMode == "" {
-		return nil
+		return x.withFolderGone(id, pane, nil)
 	}
 	// The overlay is this call's own: pane was merged from a copy of it.
 	out := overlay
@@ -379,6 +396,9 @@ func (x *PaneExtras) Extras(id string, raw *jsonx.Object) *jsonx.Object {
 	if oc != "" {
 		out.Set("agent_session", obj("agent", "opencode", "kind", "id", "value", oc))
 	}
+	if dim != "" {
+		out.Set("agent_session", obj("agent", "dim", "kind", "id", "value", dim))
+	}
 	if grok != "" {
 		out.Set("agent_session", obj("agent", "grok", "kind", "id", "value", grok))
 	}
@@ -414,5 +434,5 @@ func (x *PaneExtras) Extras(id string, raw *jsonx.Object) *jsonx.Object {
 	if onAccount {
 		out.Set("account", account.paneJSON())
 	}
-	return out
+	return x.withFolderGone(id, pane, out)
 }

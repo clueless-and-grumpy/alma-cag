@@ -38,6 +38,7 @@ import (
 	"github.com/yetone/alma/server-go/internal/jsonx"
 	"github.com/yetone/alma/server-go/internal/lazyre"
 	"github.com/yetone/alma/server-go/internal/router"
+	"github.com/yetone/alma/server-go/internal/uilang"
 )
 
 // Group is the route kill-switch group for Alma's /api/smart-categories routes.
@@ -107,6 +108,7 @@ type SessionInput struct {
 	ID        string
 	Title     string
 	Workspace string
+	Folder    string // the session's own, where the collector knows it
 	Agent     string
 	Snippet   string
 	Labels    []string
@@ -812,6 +814,8 @@ func languageDirective(lang string) string {
 		return "Korean (한국어)"
 	case "en", "en-us", "en-gb":
 		return "English"
+	case "ru", "vi", "tr":
+		return uilang.Name(uilang.Key(lang))
 	default:
 		return "the dominant language used by the session titles and snippets"
 	}

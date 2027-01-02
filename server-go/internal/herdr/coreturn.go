@@ -28,6 +28,9 @@ type Turn struct {
 	ToolPending bool
 	// Asks: the pending call is a question for the person.
 	Asks bool
+	// AsyncAsks: Codex queued non-blocking request_user_input_async
+	// question(s) in this turn that still have unanswered item(s).
+	AsyncAsks bool
 	// At is when the line that settled it was written (ms); HasAt false
 	// where the transcript doesn't say.
 	At    float64
@@ -39,11 +42,14 @@ func (t *Turn) JSON() any {
 	if t == nil {
 		return nil
 	}
-	o := jsonx.NewRecord(4)
+	o := jsonx.NewRecord(5)
 	o.Set("state", t.State)
 	o.Set("toolPending", t.ToolPending)
 	if t.Asks {
 		o.Set("asks", true)
+	}
+	if t.AsyncAsks {
+		o.Set("asyncAsks", true)
 	}
 	if t.HasAt {
 		o.Set("at", t.At)
@@ -183,30 +189,217 @@ func ClaudeTurn(lines []string) *Turn {
 
 // CodexTurn is core-status.ts codexTurn: task_started and task_complete /
 // turn_aborted bracket each turn; a call with no output after it is a tool
-// at work.
+// at work. Blocking request_user_input sets Asks; unanswered non-blocking
+// request_user_input_async in the current/latest turn sets AsyncAsks.
 func CodexTurn(lines []string) *Turn {
 	var newest *string
+	var newestName string
+	done := false
+	asyncAsks := false
+	failedCalls := map[string]bool{}
+	answeredByCall := map[string]map[int]bool{}
+	answeredQuestions := map[string]bool{}
 	for i := len(lines) - 1; i >= 0; i-- {
 		j := parseLine(lines[i])
 		if j == nil {
 			continue
 		}
-		typ := orBlank(objOrEmpty(j.Val("payload")).Val("type"))
+		pl := objOrEmpty(j.Val("payload"))
+		typ := orBlank(pl.Val("type"))
 		switch j.Val("type") {
 		case "event_msg":
-			if typ == "task_complete" || typ == "turn_aborted" {
+			if typ == "turn_aborted" {
+				if done {
+					return &Turn{State: "done", AsyncAsks: asyncAsks}
+				}
 				return &Turn{State: "done"}
 			}
+			if typ == "task_complete" {
+				if !done {
+					done = true
+					continue
+				}
+				return &Turn{State: "done", AsyncAsks: asyncAsks}
+			}
 			if typ == "task_started" {
-				return &Turn{State: "working", ToolPending: newest != nil && callEnd.MatchString(*newest)}
+				if done {
+					return &Turn{State: "done", AsyncAsks: asyncAsks}
+				}
+				pending := newest != nil && callEnd.MatchString(*newest)
+				asks := pending && *newest == "function_call" && newestName == "request_user_input"
+				return &Turn{State: "working", ToolPending: pending, Asks: asks, AsyncAsks: asyncAsks}
 			}
 		case "response_item":
 			if newest == nil {
-				newest = &typ
+				t := typ
+				newest = &t
+				if typ == "function_call" {
+					newestName = orBlank(pl.Val("name"))
+				}
+			}
+			switch typ {
+			case "function_call_output":
+				callID := orBlank(pl.Val("call_id"))
+				if callID != "" && !codexTurnAccepted(pl.Val("output")) {
+					failedCalls[callID] = true
+				}
+			case "message":
+				if pl.Val("role") == "user" {
+					text := codexTurnMessageText(pl.Val("content"))
+					if codexTurnCollectReplies(text, answeredByCall, answeredQuestions) {
+						continue
+					}
+					if done && !codexTurnIsContext(text) && jsonx.TrimJS(text) != "" {
+						return &Turn{State: "done", AsyncAsks: asyncAsks}
+					}
+				}
+			case "function_call":
+				if orBlank(pl.Val("name")) == "request_user_input_async" {
+					callID := orBlank(pl.Val("call_id"))
+					if callID != "" && failedCalls[callID] {
+						continue
+					}
+					qs := codexTurnAsyncQuestions(pl.Val("arguments"))
+					if len(qs) > 0 && codexTurnHasUnanswered(callID, qs, answeredByCall, answeredQuestions) {
+						asyncAsks = true
+					}
+				}
 			}
 		}
 	}
+	if done {
+		return &Turn{State: "done", AsyncAsks: asyncAsks}
+	}
 	return nil
+}
+
+var (
+	codexTurnReplyRe   = lazyre.New(`(?s)^<send_user_message_question_reply>\s*(.*?)\s*</send_user_message_question_reply>$`)
+	codexTurnContextRe = lazyre.New(`^\s*<([a-z_]+)>`)
+)
+
+func codexTurnMessageText(content any) string {
+	var b strings.Builder
+	for _, blk := range blockList(content) {
+		t := blk.Val("type")
+		if t == "input_text" || t == "output_text" {
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(orBlank(blk.Val("text")))
+		}
+	}
+	return b.String()
+}
+
+func codexTurnIsContext(text string) bool {
+	if strings.HasPrefix(strings.TrimLeftFunc(text, jsonx.IsJSSpace), "# AGENTS.md instructions") {
+		return true
+	}
+	if m := codexTurnContextRe.FindStringSubmatch(text); m != nil && strings.Contains(text, "</"+m[1]+">") {
+		return true
+	}
+	return false
+}
+
+func codexTurnAccepted(output any) bool {
+	s, ok := output.(string)
+	if !ok {
+		return false
+	}
+	s = jsonx.TrimJS(s)
+	if !strings.HasPrefix(s, "{") || !strings.HasSuffix(s, "}") {
+		return false
+	}
+	v, err := jsonx.Parse([]byte(s))
+	if err != nil {
+		return false
+	}
+	o, ok := v.(*jsonx.Object)
+	return ok && o.Val("accepted") == true && !o.Has("answers")
+}
+
+func codexTurnCollectReplies(text string, byCall map[string]map[int]bool, byQuestion map[string]bool) bool {
+	m := codexTurnReplyRe.FindStringSubmatch(jsonx.TrimJS(text))
+	if m == nil {
+		return false
+	}
+	v, err := jsonx.Parse([]byte(m[1]))
+	if err != nil {
+		return true
+	}
+	arr, ok := v.([]any)
+	if !ok {
+		return true
+	}
+	for _, raw := range arr {
+		o, ok := raw.(*jsonx.Object)
+		if !ok {
+			continue
+		}
+		if q := jsonx.TrimJS(orBlank(o.Val("question"))); q != "" {
+			byQuestion[q] = true
+		}
+		if qid, ok := o.Val("questionItemId").(string); ok && qid != "" {
+			if pv, err := jsonx.Parse([]byte(qid)); err == nil {
+				if tuple, ok := pv.([]any); ok && len(tuple) >= 3 {
+					cid, _ := tuple[1].(string)
+					if idx, ok := tuple[2].(float64); ok && cid != "" {
+						if byCall[cid] == nil {
+							byCall[cid] = map[int]bool{}
+						}
+						byCall[cid][int(idx)] = true
+					}
+				}
+			}
+		}
+	}
+	return true
+}
+
+func codexTurnAsyncQuestions(rawArgs any) []string {
+	s, ok := rawArgs.(string)
+	if !ok || s == "" {
+		return nil
+	}
+	v, err := jsonx.Parse([]byte(s))
+	if err != nil {
+		return nil
+	}
+	o, ok := v.(*jsonx.Object)
+	if !ok {
+		return nil
+	}
+	list, _ := o.Val("questions").([]any)
+	var out []string
+	for _, raw := range list {
+		q, ok := raw.(*jsonx.Object)
+		if !ok {
+			continue
+		}
+		text := jsonx.TrimJS(orBlank(q.Val("question")))
+		if text == "" {
+			text = jsonx.TrimJS(orBlank(q.Val("title")))
+		}
+		if text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+func codexTurnHasUnanswered(callID string, qs []string, byCall map[string]map[int]bool, byQuestion map[string]bool) bool {
+	idxs := byCall[callID]
+	for i, q := range qs {
+		if idxs != nil && idxs[i] {
+			continue
+		}
+		if byQuestion[q] {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // PiTurn is core-status.ts piTurn: an assistant message that stopped (not
@@ -400,7 +593,11 @@ var (
 // WaitsOnPerson is core-status.ts waitsOnPerson: whether the bottom of a
 // screen asks the person to allow something, numbered or not.
 func WaitsOnPerson(screen string) bool {
-	own := strings.Join(BlankHcNotes(crlf.Split(screen, -1)), "\n")
+	lines := BlankHcNotes(crlf.Split(screen, -1))
+	if row, _ := CodexQueuedRow(lines); row >= 0 {
+		return true
+	}
+	own := strings.Join(lines, "\n")
 	return numberedApproval(own) || ShowsChoice(own) || signingIn(own)
 }
 
@@ -563,7 +760,7 @@ func HermesScreen(screen string) string {
 		return "blocked"
 	case starts("🔐", "🔑", "⚙", "✎", "? ") || box == "?":
 		return "ask"
-	case starts("☤") || hermesSpinner.MatchString(box + " "):
+	case starts("☤") || hermesSpinner.MatchString(box+" "):
 		return "working"
 	case starts("●", "◉"):
 		// Listening to the person, over whatever it does.
@@ -637,7 +834,7 @@ func runeLen(s string) int {
 // screen is a choice drawn without numbers, waiting for a key.
 func ShowsChoice(screen string) bool {
 	raw := crlf.Split(screen, -1)
-	if OmpApprovalRow(raw) >= 0 {
+	if OmpApprovalRow(raw) >= 0 || ompAskShows(raw) {
 		return true
 	}
 	hint := -1
@@ -728,6 +925,10 @@ var (
 	pastedRe    = lazyre.New(`\[(?:Image|Pasted text) #\d+`)
 	codexRow    = lazyre.New(`^›[` + jsSpace + `]?([^\n\r\x{2028}\x{2029}]*)$`)
 	codexLead   = lazyre.New(`^[` + jsSpace + `]`)
+	// codexEdge is a rule over or under Codex's composer, as wide as the
+	// screen: nothing it says starts at the screen's edge with one.
+	codexEdge  = lazyre.New(`^─{10,}$`)
+	codexBoxed = lazyre.New(`^[` + jsSpace + `]{0,3}›[` + jsSpace + `]?([^\n\r\x{2028}\x{2029}]*)$`)
 )
 
 // ClaudeComposer is core-status.ts claudeComposer: what waits in Claude's
@@ -822,33 +1023,58 @@ func GrokComposer(screen string) (string, bool) {
 // wrapped under it, down to the blank row over its footer; ok false when
 // the screen shows none. A › in the talk above, a sent message, has
 // Codex's answer (•) under it, which the footer never has.
+//
+// Codex 0.180 draws the box between two rules, its footer right under the
+// second one: the folder and the chat's title, its first message, which
+// were read as the box's own words.
 func CodexComposer(screen string) (string, bool) {
+	box, _, _, ok := codexBox(codexRows(screen))
+	return box, ok
+}
+
+// codexRows is a screen's rows, each without its blank end.
+func codexRows(screen string) []string {
 	split := crlf.Split(screen, -1)
 	rows := make([]string, len(split))
 	for i, l := range split {
 		rows[i] = trimEndJS(l)
 	}
+	return rows
+}
+
+// codexBox is what waits in Codex's composer, and the rows it stands on,
+// its rules with it: [from, to).
+func codexBox(rows []string) (box string, from, to int, ok bool) {
 	for i := len(rows) - 1; i >= 0; i-- {
-		first := codexRow.FindStringSubmatch(rows[i])
+		first, top := codexRow.FindStringSubmatch(rows[i]), i
+		if i > 0 && codexEdge.MatchString(rows[i-1]) {
+			first, top = codexBoxed.FindStringSubmatch(rows[i]), i-1
+		}
 		if first == nil {
 			continue
 		}
 		end := i + 1
-		for end < len(rows) && rows[end] != "" {
+		for end < len(rows) && rows[end] != "" && !codexEdge.MatchString(rows[end]) {
 			end++
 		}
-		for _, l := range rows[end:] {
-			if l != "" && !codexLead.MatchString(l) {
-				return "", false
+		under := end
+		if end < len(rows) && rows[end] != "" {
+			under++
+		}
+		if top == i || under == end {
+			for _, l := range rows[under:] {
+				if l != "" && !codexLead.MatchString(l) {
+					return "", 0, 0, false
+				}
 			}
 		}
 		parts := []string{first[1]}
 		for _, l := range rows[i+1 : end] {
 			parts = append(parts, jsonx.TrimJS(l))
 		}
-		return jsonx.TrimJS(strings.Join(parts, "\n")), true
+		return jsonx.TrimJS(strings.Join(parts, "\n")), top, under, true
 	}
-	return "", false
+	return "", 0, 0, false
 }
 
 // PiComposer is core-status.ts piComposer: what waits in pi/omp's input box,

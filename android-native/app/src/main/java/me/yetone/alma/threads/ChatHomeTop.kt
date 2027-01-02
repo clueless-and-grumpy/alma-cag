@@ -75,6 +75,7 @@ internal val FaceMark.color: Color
         FaceMark.Waiting -> Theme.Status.waiting
         FaceMark.Unread -> Theme.Status.unread
         FaceMark.Working -> Theme.Status.working
+        FaceMark.Applying -> Theme.Status.unread
     }
 
 internal val FaceMark.spoken: String
@@ -82,6 +83,7 @@ internal val FaceMark.spoken: String
         FaceMark.Waiting -> "Needs approval"
         FaceMark.Unread -> "Unread"
         FaceMark.Working -> "Working…"
+        FaceMark.Applying -> "Applying"
     }
 
 /** The strip: scrolls sideways past the column's edge, where it fades out
@@ -131,7 +133,7 @@ internal fun FaceButton(
     var open by remember { mutableStateOf(false) }
     Box {
         FaceColumn(
-            name, mark, strong = picked || mark == FaceMark.Unread || mark == FaceMark.Waiting,
+            name, mark, strong = picked || mark != null && mark != FaceMark.Working,
             Modifier.beforeTap(ready)
                 .pressable(scale = 0.95f, dim = 0.8f, onLongClick = { Haptics.impact(Haptics.Impact.Medium); open = true }) { Haptics.selection(); onClick() }
                 .semantics(mergeDescendants = true) {
@@ -162,7 +164,13 @@ private val faceName @Composable get() = IosFont.caption.copy(fontSize = 11.5.sp
 /** The dot at a face's corner, cut out of the page around it. */
 @Composable
 private fun FaceDot(mark: FaceMark, modifier: Modifier) {
-    Box(modifier.offset(1.dp, (-2).dp).size(16.dp).background(look.page, CircleShape).padding(2.5.dp).background(mark.color, CircleShape))
+    // An applicant waves: a dot would say there is something to read.
+    val waves = mark == FaceMark.Applying
+    Box(
+        modifier.offset(if (waves) 3.dp else 1.dp, (-2).dp).size(if (waves) 22.dp else 16.dp)
+            .background(look.page, CircleShape).padding(2.5.dp).background(mark.color, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) { if (waves) Sym("hand.wave.fill", 11.dp, Color.White) }
 }
 
 /** A room: its members' faces together in one disc. */
@@ -190,14 +198,13 @@ private fun facePlace(i: Int, of: Int): DpOffset = when (of) {
     }
 }
 
-/** The strip's end: a new bot or a new room. A dot says that bots have
- *  proposed something, which its menu opens. */
+/** The strip's end: a new bot or a new room. */
 @Composable
-internal fun FaceAdd(proposals: Int, items: List<MenuItem>) {
+internal fun FaceAdd(items: List<MenuItem>) {
     var open by remember { mutableStateOf(false) }
     Box {
         FaceColumn(
-            "New", if (proposals > 0) FaceMark.Waiting else null, strong = false,
+            "New", null, strong = false,
             Modifier.pressable(scale = 0.95f, dim = 0.8f) { Haptics.selection(); open = true }
                 .semantics(mergeDescendants = true) { contentDescription = L10n.tr("New Bot or Room") }
                 .testTag("threadsNewBot"),
@@ -232,16 +239,16 @@ private val titleSizes = listOf(15f to 18.dp, 15f * 0.86f to 16.dp, 15f * 0.72f 
  *  so a switch moves nothing: only the ink changes. A step under the chats'
  *  own 16.5, as on iOS. */
 @Composable
-internal fun LayoutTitles(selection: ThreadsLayout, pick: (ThreadsLayout) -> Unit, ready: (ThreadsLayout) -> Unit, modifier: Modifier = Modifier, trailing: @Composable () -> Unit) {
+internal fun LayoutTitles(tabs: List<ThreadsLayout>, selection: ThreadsLayout, pick: (ThreadsLayout) -> Unit, ready: (ThreadsLayout) -> Unit, modifier: Modifier = Modifier, trailing: @Composable () -> Unit) {
     Row(modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         // A narrow column beside a page, or large text: smaller, whole.
         SubcomposeLayout(Modifier.weight(1f)) { c ->
             val free = Constraints(maxHeight = c.maxHeight)
             var i = 0
-            var row = subcompose(0) { Titles(selection, titleSizes[0].first, titleSizes[0].second, pick, ready) }.first().measure(free)
+            var row = subcompose(0) { Titles(tabs, selection, titleSizes[0].first, titleSizes[0].second, pick, ready) }.first().measure(free)
             while (row.width > c.maxWidth && ++i < titleSizes.size) {
                 val (size, gap) = titleSizes[i]
-                row = subcompose(i) { Titles(selection, size, gap, pick, ready) }.first().measure(free)
+                row = subcompose(i) { Titles(tabs, selection, size, gap, pick, ready) }.first().measure(free)
             }
             layout(c.maxWidth, row.height) { row.place(0, 0) }
         }
@@ -252,10 +259,10 @@ internal fun LayoutTitles(selection: ThreadsLayout, pick: (ThreadsLayout) -> Uni
 }
 
 @Composable
-private fun Titles(selection: ThreadsLayout, size: Float, gap: Dp, pick: (ThreadsLayout) -> Unit, ready: (ThreadsLayout) -> Unit) {
+private fun Titles(tabs: List<ThreadsLayout>, selection: ThreadsLayout, size: Float, gap: Dp, pick: (ThreadsLayout) -> Unit, ready: (ThreadsLayout) -> Unit) {
     // Each title's tap area reaches to the middle of the gap beside it.
     Row(Modifier.layoutBeyond(gap / 2)) {
-        for (l in ThreadsLayout.entries) {
+        for (l in tabs) {
             val on = l == selection
             val ink by animateColorAsState(if (on) Theme.Text.primary else Theme.Text.unpicked, tween(150), label = "title")
             Box(

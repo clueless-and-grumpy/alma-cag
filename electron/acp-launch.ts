@@ -453,7 +453,26 @@ function acpExtraPathDirs(): string[] {
         path.join(home, '.bun', 'bin'),
         path.join(home, '.cargo', 'bin'),
         path.join(home, '.npm-global', 'bin'),
+        path.join(home, '.opencode', 'bin'), // its installer's; the PATH line goes to one shell's file only
     ];
+}
+
+/**
+ * Where OpenAI's Mac app keeps the Codex it comes with, for a Mac whose only
+ * Codex that is (GitHub: alma-releases#1189). It goes last on the PATH: one
+ * the person installed comes first.
+ */
+function codexAppDirs(): string[] {
+    if (process.platform !== 'darwin') return [];
+    for (const apps of [path.join(os.homedir(), 'Applications'), '/Applications']) {
+        for (const app of ['ChatGPT.app', 'Codex.app']) {
+            for (const sub of ['codex-cli/bin', '']) {
+                const dir = path.join(apps, app, 'Contents', 'Resources', sub);
+                if (existsSync(path.join(dir, 'codex'))) return [dir];
+            }
+        }
+    }
+    return [];
 }
 
 /** Case-correct PATH key (Windows uses `Path`; env access is case-insensitive but object keys are not). */
@@ -499,6 +518,13 @@ export function acpAuthMethodFor(acpCommand: string | undefined, configured: str
 }
 
 /**
+ * What the app stores as an ACP provider's key when none was typed. It is no
+ * key: handed to the agent it wins over the agent's own sign-in, and every
+ * prompt answers 401.
+ */
+export const NO_ACP_KEY = 'acp-provider';
+
+/**
  * The env an agent reads its own API key from, for a key pasted on the ACP
  * provider itself: Command Code takes COMMAND_CODE_API_KEY over its
  * `cmd login` (Discord: ndemonctur). undefined for an agent without one, or
@@ -506,7 +532,7 @@ export function acpAuthMethodFor(acpCommand: string | undefined, configured: str
  */
 export function acpAgentKeyEnv(acpCommand: string | undefined, apiKey: string | undefined): Record<string, string> | undefined {
     const key = apiKey?.trim();
-    if (!key) return undefined;
+    if (!key || key === NO_ACP_KEY) return undefined;
     if (acpCommand === 'commandcode') return { COMMAND_CODE_API_KEY: key };
     if (acpCommand === 'dsh') return { DEEPSEEK_API_KEY: key };
     if (acpCommand === 'codebuddy') return { CODEBUDDY_API_KEY: key };
@@ -592,7 +618,8 @@ export function augmentedAcpPath(): { key: string; value: string } {
     const currentPath = process.env[key] || '';
     const parts = currentPath.split(path.delimiter);
     const toAdd = acpExtraPathDirs().filter(dir => existsSync(dir) && !parts.includes(dir));
-    return { key, value: toAdd.length > 0 ? `${toAdd.join(path.delimiter)}${path.delimiter}${currentPath}` : currentPath };
+    const last = codexAppDirs().filter(dir => !parts.includes(dir));
+    return { key, value: [...toAdd, currentPath, ...last].join(path.delimiter) };
 }
 
 /**

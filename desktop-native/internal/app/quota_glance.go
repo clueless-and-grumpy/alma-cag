@@ -60,11 +60,12 @@ type quotaFrom struct {
 	armed    bool
 	accounts []api.QuotaAccount
 	ask      func(ctx context.Context, refresh bool) (api.QuotaReply, bool, error)
+	order    quotaOrdering // quota_order.go
 }
 
 // quotaHere is this computer's.
 func (a *App) quotaHere() *quotaFrom {
-	return a.quotaBy("", func() func(context.Context, bool) (api.QuotaReply, bool, error) {
+	f := a.quotaBy("", func() func(context.Context, bool) (api.QuotaReply, bool, error) {
 		if a.client == nil {
 			return nil
 		}
@@ -74,6 +75,10 @@ func (a *App) quotaHere() *quotaFrom {
 			return r, api.BrOaMissing(err), err
 		}
 	})
+	if f != nil {
+		f.order.send = a.client.OrderQuotas
+	}
+	return f
 }
 
 // quotaOf is the selected computer's: another one's agents run on the
@@ -86,7 +91,7 @@ func (a *App) quotaOf(sel hdsSel) *quotaFrom {
 		return nil
 	}
 	be := sel.Store.Backend
-	return a.quotaBy(sel.Host.ID, func() func(context.Context, bool) (api.QuotaReply, bool, error) {
+	f := a.quotaBy(sel.Host.ID, func() func(context.Context, bool) (api.QuotaReply, bool, error) {
 		return func(ctx context.Context, refresh bool) (out api.QuotaReply, off bool, err error) {
 			method, path := api.QuotaPath(refresh)
 			r, err := be.Request(ctx, method, path, nil, nil)
@@ -100,6 +105,16 @@ func (a *App) quotaOf(sel hdsSel) *quotaFrom {
 			return out, false, err
 		}
 	})
+	if f != nil {
+		f.order.send = func(ctx context.Context, ids []string) error {
+			r, err := be.JSONRequest(ctx, http.MethodPut, api.QuotaOrderPath, map[string]any{"ids": append([]string{}, ids...)})
+			if err == nil && !r.OK {
+				err = errQuotaStatus
+			}
+			return err
+		}
+	}
+	return f
 }
 
 type quotaError string
@@ -151,6 +166,7 @@ func (a *App) quotaFetch(f *quotaFrom, refresh bool) {
 		return
 	}
 	f.busy, f.spin, f.at = true, refresh, time.Now()
+	turn := f.order.turn
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -164,13 +180,17 @@ func (a *App) quotaFetch(f *quotaFrom, refresh bool) {
 			spun := f.spin
 			f.busy, f.spin, f.at, f.off = false, false, time.Now(), off
 			f.pending = err == nil && r.Pending
+			if turn != f.order.turn { // asked before the order of now
+				a.quotaFetch(f, false)
+				return spun
+			}
 			if off {
 				r.Accounts = nil
 			} else if err != nil {
 				return spun // the figures known stay
 			}
-			same := reflect.DeepEqual(f.accounts, r.Accounts)
-			f.accounts = r.Accounts
+			same := reflect.DeepEqual(f.accounts, r.Accounts) && reflect.DeepEqual(f.order.arranged, r.Arranged)
+			f.accounts, f.order.arranged = r.Accounts, r.Arranged
 			// Pending needs a frame too: it arms the next ask.
 			return !same || spun || f.pending
 		})
@@ -535,7 +555,7 @@ func (a *App) quotaLeast(c *ui.Context, f *quotaFrom) float32 {
 	if f == nil || len(f.accounts) == 0 {
 		return 0
 	}
-	marks := a.sb.quota.listed(quotaOrder(f.accounts))
+	marks := a.sb.quota.listed(f.list())
 	if len(marks) == 0 {
 		return 0
 	}
@@ -571,7 +591,7 @@ func (a *App) quotaRoomFor(c *ui.Context, f *quotaFrom, room float32) int {
 		return 0
 	}
 	n := 0
-	for _, m := range quotaFit(a.sb.quota.listed(quotaOrder(f.accounts)), room-2*quotaMarkPad, quotaWide(c)) {
+	for _, m := range quotaFit(a.sb.quota.listed(f.list()), room-2*quotaMarkPad, quotaWide(c)) {
 		n += len(m.figs)
 	}
 	return n
@@ -585,7 +605,8 @@ func (a *App) quotaMarks(c *ui.Context, p *theme.Palette, f *quotaFrom, w, taken
 		g.open = false
 		return
 	}
-	list := quotaOrder(f.accounts)
+	a.quotaDragTick(c, f)
+	list := f.list()
 	all := g.listed(list)
 	marks := quotaFit(all, w-taken-2*quotaMarkPad, quotaWide(c))
 	told := marks
@@ -708,7 +729,7 @@ func (a *App) quotaPanel(c *ui.Context, p *theme.Palette, b ui.Element, f *quota
 						if i > 0 {
 							ui.Box(c.Key("line-"+q.ID)).Height(1).Shrink(0).Margin(0, 6.5).Background(p.Border.Alpha(0.6))
 						}
-						a.quotaRow(c, p, q)
+						a.quotaRowDrag(a.quotaRow(c, p, q), f, q, list)
 					}
 					if f == g.from[""] {
 						a.quotaMachineSection(c, p, g, len(list) > 0)
@@ -797,7 +818,7 @@ func quotaByGroup(all []api.GatewayQuotaWindow) []api.GatewayQuotaWindow {
 	return out
 }
 
-func (a *App) quotaRow(c *ui.Context, p *theme.Palette, q *api.QuotaAccount) {
+func (a *App) quotaRow(c *ui.Context, p *theme.Palette, q *api.QuotaAccount) ui.Element {
 	g := &a.sb.quota
 	small := func(text string, fg ui.Color) ui.Element {
 		return ui.Text(c, text).FontSize(11).LineHeight(lhXs).TextColor(fg).MaxLines(1).Ellipsis("…")
@@ -918,6 +939,7 @@ func (a *App) quotaRow(c *ui.Context, p *theme.Palette, q *api.QuotaAccount) {
 			small(gwQuotaT("asOf", "as of {{time}}", "time", brOaResetTime(q.AsOf, time.Now())), p.MutedForeground).PaddingStart(20.5)
 		}
 	})
+	return row
 }
 
 var quotaICpu = lucide(`<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>`)
